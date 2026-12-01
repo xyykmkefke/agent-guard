@@ -271,10 +271,28 @@
   .matrix-cell[data-state="allow"] { color: var(--allow); background: var(--allow-bg); border-color: #bfdcc9; }
   .matrix-cell[data-state="ask"] { color: var(--ask); background: var(--ask-bg); border-color: #e8d3a8; }
   .matrix-cell[data-state="deny"] { color: var(--deny); background: var(--deny-bg); border-color: #eec2bc; }
+  .matrix-cell[data-state="default"] { color: var(--faint); background: #f4f5f7; border-color: var(--border); }
   .matrix-cell.dirty { box-shadow: inset 0 0 0 2px var(--info); }
   .matrix-impact { font-size: 12px; color: var(--muted); white-space: nowrap; }
   .matrix-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
   #matrix-status { font-size: 12.5px; color: var(--muted); }
+  .preset-box { margin-top: 16px; border-top: 1px dashed var(--border); padding-top: 12px; }
+  .preset-box summary { font-size: 13px; font-weight: 600; cursor: pointer; }
+  .preset-group { margin-top: 10px; }
+  .preset-group-head { font-size: 11.5px; color: var(--muted); margin: 0 0 4px; }
+  .preset-group-head b { color: var(--fg); font-size: 12.5px; }
+  .preset-row {
+    display: grid;
+    grid-template-columns: 1fr 104px;
+    gap: 10px;
+    align-items: center;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .preset-row:last-child { border-bottom: 0; }
+  .preset-name { font-size: 13px; font-weight: 600; }
+  .preset-name .detail { display: block; font-size: 11.5px; font-weight: 400; color: var(--muted); }
+  #preset-status { font-size: 12.5px; color: var(--muted); }
   .matrix-preview { margin-top: 10px; }
   .matrix-preview summary { font-size: 12.5px; color: var(--muted); cursor: pointer; }
   #matrix-snippet {
@@ -306,7 +324,7 @@
       <h1>Agent Guard · 策略裁决编辑器</h1>
       <p class="tagline">Agent 执行前的边界层：统一策略文件 · 三态裁决 · 审批队列 · 审计链 —— 先在矩阵里点掉读写边界，再改策略、看裁决。</p>
     </div>
-    <div class="topmeta"><span class="chip" id="kernel-status">内核检测中…</span></div>
+    <div class="topmeta"><span class="chip" id="source-chip" hidden></span><span class="chip" id="kernel-status">内核检测中…</span></div>
   </div>
 </header>
 
@@ -317,7 +335,7 @@
       <span class="hint">任务跑之前先把边界点掉：每格三态循环「允许 → 需审批 → 禁止」</span>
     </div>
     <div class="matrix-body">
-      <p class="matrix-lede">行是目录，列是「可读 / 可改」。点完按「应用到策略并模拟」，规则会写进左栏的 <span style="font-family:var(--mono)">guard.policy</span>（同 id 覆盖、新 id 追加），右栏随即重新裁决；满意后按左栏的「下载策略文件」，把它覆盖到 <span style="font-family:var(--mono)">~/.guard/guard.policy</span>——边界最终落在文件里，不是存在界面里。</p>
+      <p class="matrix-lede" id="matrix-lede">行是目录，列是「可读 / 可改」。点完按「应用到策略并模拟」，规则会写进左栏的 <span style="font-family:var(--mono)">guard.policy</span>（同 id 覆盖、新 id 追加），右栏随即重新裁决；满意后按左栏的「下载策略文件」，把它覆盖到 <span style="font-family:var(--mono)">~/.guard/guard.policy</span>——边界最终落在文件里，不是存在界面里。</p>
       <table class="matrix-table">
         <thead><tr><th>目录</th><th>可读</th><th>可改</th><th>影响样例</th></tr></thead>
         <tbody id="matrix-body"></tbody>
@@ -332,7 +350,22 @@
         <summary id="matrix-preview-summary">即将写入的规则（0 条）</summary>
         <pre id="matrix-snippet"></pre>
       </details>
-      <p class="matrix-lede" style="margin-top:12px">语义提醒：<b>禁止</b> 一票否决，更具体的 allow 也压不过它；<b>允许</b> 与 <b>需审批</b> 按具体度比分，所以一条很宽的「允许」不会把具体的「需审批」吃掉。exec / 网络 / 环境变量不在这张表里——它们不是「哪个目录」的问题。</p>
+      <p class="matrix-lede" style="margin-top:12px">语义提醒：<b>禁止</b> 一票否决，更具体的 allow 也压不过它；<b>允许</b> 与 <b>需审批</b> 按具体度比分，所以一条很宽的「允许」不会把具体的「需审批」吃掉。</p>
+
+      <details class="preset-box" id="preset-box" open>
+        <summary>命令 / 网络 / 环境变量（矩阵管不到的部分） · <span id="preset-count">0 条自定义</span></summary>
+        <p class="matrix-lede" style="margin-top:8px">矩阵只管「哪个目录」。命令、域名、环境变量跟目录无关，按程序名 / 域名 / 变量名匹配。每项四态循环：<b>默认</b>（策略里没有这条规则，走别的规则或 defaults）→ 允许 → 需审批 → 禁止 → 默认；「默认」是真删除那条规则，不会留一条空规则骗自己。</p>
+        <div id="preset-body"></div>
+        <div class="matrix-actions">
+          <button id="btn-preset-apply" class="primary">应用到策略</button>
+          <button id="btn-preset-reload">从策略重读</button>
+          <span id="preset-status"></span>
+        </div>
+        <details class="matrix-preview">
+          <summary id="preset-preview-summary">即将写入的规则（0 条）</summary>
+          <pre id="preset-snippet"></pre>
+        </details>
+      </details>
     </div>
   </section>
 
@@ -342,6 +375,7 @@
       <div class="actions">
         <span class="hint">TOML 子集 · 解析错误定位到行号</span>
         <button id="btn-download-policy">下载策略文件</button>
+        <span id="save-status"></span>
       </div>
     </div>
     <textarea id="policy-editor" spellcheck="false" autocomplete="off"></textarea>
@@ -375,7 +409,7 @@
   </section>
 </main>
 
-<footer>本页面为单文件自包含产物：无外部脚本、样式或字体引用，可直接以 file:// 方式打开。</footer>
+<footer id="page-footer">本页面为单文件自包含产物：无外部脚本、样式或字体引用，可直接以 file:// 方式打开。</footer>
 
 <script>
 (function () {
@@ -1337,7 +1371,9 @@ function pathHit(rule, paths, event, home) {
 
 function applicable(rule, event) {
   if (rule.effect === 'any') return true;
-  if (event.kind === 'exec') return ['exec', 'read', 'write'].includes(rule.effect);
+  // exec 事件里可能夹着环境变量读取（`printenv TOKEN`），所以 env 规则也要参与；
+  // 反过来 env 事件不参与 exec 规则——那里没有命令行。
+  if (event.kind === 'exec') return ['exec', 'read', 'write', 'env'].includes(rule.effect);
   return rule.effect === event.kind;
 }
 
@@ -1365,6 +1401,15 @@ function decide(event, policy, opts = {}) {
     let hit = null;
     if (event.kind === 'exec') {
       if (rule.effect === 'exec' || rule.effect === 'any') hit = commandHit(rule, segments);
+      // `printenv TOKEN` / `env TOKEN` 这类显式读取，变量名就在命令行上，归一到 env 规则里比。
+      // `echo $TOKEN` 走 shell 展开，命令里只剩变量名本身，内核不能假装看见——那种情况不匹配。
+      if (!hit && rule.env.length > 0) {
+        const names = segments
+          .filter((seg) => ['printenv', 'env'].includes(baseName(seg.prog).toLowerCase()))
+          .flatMap((seg) => seg.args)
+          .filter((arg) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(arg));
+        if (names.length > 0) hit = envHit(rule, names);
+      }
       if (!hit && (rule.effect === 'read' || rule.effect === 'write' || rule.effect === 'any')) {
         if (!(rule.verdict === 'allow')) hit = pathHit(rule, paths, event, home);
       }
@@ -1711,6 +1756,268 @@ function overlapRows(row, ctx = {}, kernel = {}) {
     overlapRows,
   };
 })();
+
+(function () {
+  'use strict';
+
+// 「矩阵管不到的那三类」：命令 / 网络 / 环境变量。
+//
+// 目录矩阵只回答「哪个目录可读可写」。但 rm -rf、sudo、拉外网、读凭据变量
+// 跟目录无关，普通使用者更没能力手写 commands / domains / env 字段。
+// 这里给出有限但说清后果的预设：每条一个稳定 id，四态循环
+//   默认（策略里没有这条规则）→ 允许 → 需审批 → 禁止 → 默认
+// 「默认」是真删除：不留一条空规则，免得让人以为已经设过边界。
+//
+// 纯逻辑、零依赖；读写策略文本的合并/删除动作由调用方把 Matrix 的 split/join 传进来。
+
+const PRESET_STATES = ['default', 'allow', 'ask', 'deny'];
+
+const PRESET_STATE_LABELS = {
+  default: '默认',
+  allow: '允许',
+  ask: '需审批',
+  deny: '禁止',
+};
+
+const PRESET_GROUPS = [
+  {
+    id: 'exec',
+    label: '命令',
+    hint: '按程序名匹配，不看参数顺序；`sudo` / `env` / `timeout` 这类包装器会先被剥掉，所以规则看到的是被包住的真实命令',
+    items: [
+      {
+        id: 'rm-recursive',
+        label: '递归强制删除',
+        detail: '匹配任何 `rm -rf …`；一条命令就能抹掉整个目录',
+        effect: 'exec',
+        verdict: 'deny',
+        commands: ['rm -f -r'],
+        why: '递归强制删除不可逆',
+      },
+      {
+        id: 'shutdown-format',
+        label: '关机 / 格式化磁盘',
+        detail: '匹配 `shutdown`、`mkfs`、`diskpart`；这类操作没有「撤销」',
+        effect: 'exec',
+        verdict: 'deny',
+        commands: ['shutdown', 'mkfs', 'diskpart'],
+        why: '关机与格式化不可撤销，误触代价最大',
+      },
+      {
+        id: 'git-force',
+        label: '强推分支',
+        detail: '匹配 `git push -f` / `--force`；会覆盖远端历史',
+        effect: 'exec',
+        verdict: 'deny',
+        commands: ['git push -f'],
+        why: '强推会覆盖远端历史，别人已拉过的提交会丢',
+      },
+    ],
+  },
+  {
+    id: 'net',
+    label: '网络',
+    hint: '按域名匹配，`**` 表示任意域名（包括子域）',
+    items: [
+      {
+        id: 'net-trusted',
+        label: '依赖与代码托管域名',
+        detail: 'npm / PyPI / GitHub；关掉它，`npm install` 会被拦',
+        effect: 'net',
+        verdict: 'allow',
+        domains: ['registry.npmjs.org', '*.github.com', '*.githubusercontent.com', 'pypi.org', '*.pypi.org'],
+        why: '包管理与代码托管的常规域名',
+      },
+      {
+        id: 'net-ask',
+        label: '其余外网访问',
+        detail: '任意域名都挂起等人批；比「一律禁止」温和，也比静默放行安全',
+        effect: 'net',
+        verdict: 'ask',
+        domains: ['**'],
+        why: '外网访问逐次确认',
+      },
+    ],
+  },
+  {
+    id: 'env',
+    label: '环境变量',
+    hint: '只认写死的变量名（内核不做通配），所以这里列的是最常见的凭据名',
+    items: [
+      {
+        id: 'env-secrets',
+        label: '凭据类变量',
+        detail: '`printenv KEY` / `env` 这类显式读取按变量名命中；`echo $KEY` 走 shell 展开，内核看不到变量名',
+        effect: 'env',
+        verdict: 'deny',
+        env: [
+          'AWS_SECRET_ACCESS_KEY',
+          'AWS_SESSION_TOKEN',
+          'GITHUB_TOKEN',
+          'GH_TOKEN',
+          'NPM_TOKEN',
+          'OPENAI_API_KEY',
+          'ANTHROPIC_API_KEY',
+          'DATABASE_URL',
+        ],
+        why: '凭据变量进上下文就等于泄露',
+      },
+    ],
+  },
+];
+
+const PRESET_ITEMS = PRESET_GROUPS.flatMap((group) => group.items.map((item) => ({ ...item, group: group.id })));
+
+function presetRuleId(item) {
+  return `preset-${item.id}`;
+}
+
+function itemById(id) {
+  return PRESET_ITEMS.find((item) => item.id === id) ?? null;
+}
+
+function criteriaLine(item) {
+  if (item.commands) return `commands = [${item.commands.map((value) => `"${value}"`).join(', ')}]`;
+  if (item.domains) return `domains = [${item.domains.map((value) => `"${value}"`).join(', ')}]`;
+  if (item.env) return `env = [${item.env.map((value) => `"${value}"`).join(', ')}]`;
+  return null;
+}
+
+function presetBlock(item, state) {
+  if (!PRESET_STATES.includes(state) || state === 'default') return null;
+  const line = criteriaLine(item);
+  if (!line) return null;
+  return [
+    '[[rule]]',
+    `id = "${presetRuleId(item)}"`,
+    `effect = "${item.effect}"`,
+    `verdict = "${state}"`,
+    line,
+    `why = "${item.why}"`,
+  ].join('\n');
+}
+
+// 判定两条规则是不是「覆盖同一件事」：effect 相同，且预设的每个匹配面都已被对方规则包含。
+// 用「包含」而不是「相等」：默认草案的 danger-exec 列了一串危险命令，其中就含 git push -f，
+// 这时再写一条同样的 deny 只是噪声；但反过来 `**`（任意域名）不算被具体白名单覆盖。
+function covers(ruleList, itemList) {
+  const target = [...(ruleList ?? [])].map(String).sort();
+  return [...(itemList ?? [])].every((value) => target.includes(String(value)));
+}
+
+function sameCriteria(rule, item) {
+  if (item.commands) return covers(rule.commands, item.commands);
+  if (item.domains) return covers(rule.domains, item.domains);
+  if (item.env) return covers(rule.env, item.env);
+  return false;
+}
+
+// 从已解析的策略读回每条预设的当前状态：只看自己的 id，没有 = default。
+// 另有「策略里已有等价规则」的情况（例如默认草案自带的 net-allow 与预设白名单一模一样），
+// 由 equivalentRules() 单独报给界面做提示，不混进状态里——否则会出现「显示允许但点不掉」。
+function statesFromPolicy(policy, items = PRESET_ITEMS) {
+  const rules = Array.isArray(policy?.rules) ? policy.rules : [];
+  const states = {};
+  for (const item of items) {
+    const rule = rules.find((candidate) => candidate.id === presetRuleId(item));
+    states[item.id] = rule && PRESET_STATES.includes(rule.verdict) && rule.verdict !== 'default' ? rule.verdict : 'default';
+  }
+  return states;
+}
+
+// 交给界面的提示：这条预设的匹配面已经在策略里被别的规则覆盖了（谁、什么态）。
+function equivalentRules(policy, items = PRESET_ITEMS) {
+  const rules = Array.isArray(policy?.rules) ? policy.rules : [];
+  const notes = {};
+  for (const item of items) {
+    const same = rules.find((rule) => rule.id !== presetRuleId(item) && rule.effect === item.effect && sameCriteria(rule, item));
+    if (same) notes[item.id] = { ruleId: same.id, verdict: same.verdict };
+  }
+  return notes;
+}
+
+function changedItems(states, applied) {
+  const changed = [];
+  for (const item of PRESET_ITEMS) {
+    const to = states?.[item.id] ?? 'default';
+    const from = applied?.[item.id] ?? 'default';
+    if (to !== from) changed.push({ item, from, to });
+  }
+  return changed;
+}
+
+// 把「当前选择」落成策略文本要做三件事：default 的删自己的规则；已有等价规则（且同态）的跳过写入
+// （免得同一件事写两遍）；其余同 id 覆盖/追加。parsePolicy 由调用方传入，模块本身不解析 TOML。
+function applyStates(text, states, Matrix, parsePolicy) {
+  const parsed = typeof parsePolicy === 'function' ? parsePolicy(text) : null;
+  const existing = parsed?.ok ? equivalentRules(parsed.policy) : {};
+  const removals = [];
+  const blocks = [];
+  for (const item of PRESET_ITEMS) {
+    const state = states?.[item.id] ?? 'default';
+    if (state === 'default') {
+      removals.push(presetRuleId(item));
+      continue;
+    }
+    if (existing[item.id] && existing[item.id].verdict === state) continue;
+    const block = presetBlock(item, state);
+    if (block) blocks.push({ id: presetRuleId(item), text: block });
+  }
+  let next = text;
+  let removed = 0;
+  if (removals.length) {
+    const result = removeRules(text, removals, Matrix);
+    next = result.text;
+    removed = result.removed;
+  }
+  let added = 0;
+  let replaced = 0;
+  if (blocks.length) {
+    const merged = Matrix.mergeRules(next, blocks);
+    next = merged.text;
+    added += merged.added ?? 0;
+    replaced += merged.replaced ?? 0;
+  }
+  return { text: next, added, replaced, removed };
+}
+
+// 删规则：靠 Matrix 的分块读写，避免在这里另起一套 TOML 解析。
+// 返回真实删掉的条数——「删除 5」这种报告必须对应真删了 5 条，否则就是在骗人。
+function removeRules(text, ids, Matrix) {
+  if (!ids.length) return { text, removed: 0 };
+  const parts = Matrix.splitPolicy(text);
+  const keep = parts.blocks.filter((block) => !ids.includes(block.id));
+  if (keep.length === parts.blocks.length) return { text, removed: 0 };
+  return { text: Matrix.joinPolicy({ head: parts.head, blocks: keep }), removed: parts.blocks.length - keep.length };
+}
+
+function presetPreview(states) {
+  return PRESET_ITEMS
+    .map((item) => {
+      const state = states?.[item.id] ?? 'default';
+      if (state === 'default') return null;
+      return presetBlock(item, state);
+    })
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+
+  globalThis.GuardPresets = {
+    PRESET_STATES,
+    PRESET_STATE_LABELS,
+    PRESET_GROUPS,
+    PRESET_ITEMS,
+    presetRuleId,
+    itemById,
+    presetBlock,
+    statesFromPolicy,
+    changedItems,
+    applyStates,
+    removeRules,
+    presetPreview,
+  };
+})();
 </script>
 
 <script>
@@ -1718,6 +2025,8 @@ function overlapRows(row, ctx = {}, kernel = {}) {
 
 // ---------- 内核适配 ----------
 const Kernel = (typeof globalThis !== 'undefined' && globalThis.GuardKernel) || null;
+// 只有 `npm run editor` 起的本地服务会注入这个桥；双击打开的单文件版本没有它。
+const Bridge = (typeof globalThis !== 'undefined' && globalThis.GuardBridge) || null;
 
 const DEMO_CWD = 'C:/Users/ASUS/Desktop/git sample/Agent护栏/agent-guard';
 const DEMO_HOME = 'C:/Users/ASUS';
@@ -2076,6 +2385,7 @@ function summarizeEvent(event) {
 
 // ---------- 目录权限矩阵 ----------
 const Matrix = (typeof globalThis !== 'undefined' && globalThis.GuardMatrix) || null;
+const Presets = (typeof globalThis !== 'undefined' && globalThis.GuardPresets) || null;
 const MATRIX_CTX = { project: DEMO_CWD, home: DEMO_HOME };
 
 let matrixStates = [];
@@ -2202,7 +2512,127 @@ function initMatrix() {
   renderMatrix();
 }
 
-// ---------- 下载策略 ----------
+// ---------- 命令 / 网络 / 环境变量预设 ----------
+let presetStates = {};
+let presetApplied = {};
+
+function presetsReady() {
+  return Boolean(Presets && Array.isArray(Presets.PRESET_ITEMS) && Presets.PRESET_ITEMS.length > 0);
+}
+
+function loadPresets(policy) {
+  if (!presetsReady()) return;
+  presetApplied = Presets.statesFromPolicy(policy);
+  presetStates = { ...presetApplied };
+}
+
+function renderPresets() {
+  if (!presetsReady()) {
+    const box = $('preset-box');
+    if (box) box.hidden = true;
+    return;
+  }
+  const body = $('preset-body');
+  body.innerHTML = Presets.PRESET_GROUPS.map((group) => {
+    const rows = group.items.map((item) => {
+      const state = presetStates[item.id] ?? 'default';
+      const dirty = (presetApplied[item.id] ?? 'default') !== state;
+      return `<div class="preset-row">
+        <div class="preset-name">${escapeHtml(item.label)}<span class="detail">${escapeHtml(item.detail)}</span></div>
+        <button class="matrix-cell${dirty ? ' dirty' : ''}" data-state="${state}" data-preset="${escapeHtml(item.id)}" title="点一下切到下一态：默认 → 允许 → 需审批 → 禁止">${Presets.PRESET_STATE_LABELS[state]}</button>
+      </div>`;
+    }).join('');
+    return `<div class="preset-group"><div class="preset-group-head"><b>${escapeHtml(group.label)}</b> · ${escapeHtml(group.hint)}</div>${rows}</div>`;
+  }).join('');
+
+  const custom = Presets.PRESET_ITEMS.filter((item) => (presetStates[item.id] ?? 'default') !== 'default').length;
+  $('preset-count').textContent = `${custom} 条自定义`;
+  const changed = Presets.changedItems(presetStates, presetApplied);
+  $('preset-status').textContent = changed.length === 0 ? '与策略一致' : `${changed.length} 项待写入`;
+  $('preset-preview-summary').textContent = `即将写入的规则（${custom} 条）`;
+  $('preset-snippet').textContent = Presets.presetPreview(presetStates) || '（没有自定义规则；全部走默认）';
+}
+
+function cyclePreset(id) {
+  const current = presetStates[id] ?? 'default';
+  const next = Presets.PRESET_STATES[(Presets.PRESET_STATES.indexOf(current) + 1) % Presets.PRESET_STATES.length];
+  presetStates[id] = next;
+  renderPresets();
+}
+
+function applyPresets() {
+  if (!presetsReady()) return;
+  const parsed = parsePolicyText(editorEl.value);
+  if (!parsed.ok) {
+    renderPolicyErrors(parsed.errors ?? []);
+    $('preset-status').textContent = '策略有解析错误，先修好再应用';
+    return;
+  }
+  const result = Presets.applyStates(editorEl.value, presetStates, Matrix);
+  editorEl.value = result.text;
+  const reparsed = parsePolicyText(editorEl.value);
+  renderPolicyErrors(reparsed.errors ?? []);
+  if (reparsed.ok) {
+    loadMatrix(reparsed.policy);
+    renderMatrix();
+    loadPresets(reparsed.policy);
+    renderPresets();
+  }
+  runSimulation();
+  $('preset-status').textContent = `已写入：新增 ${result.added}、替换 ${result.replaced}、删除 ${result.removed}`;
+}
+
+function reloadPresetsFromPolicy() {
+  const parsed = parsePolicyText(editorEl.value);
+  if (!parsed.ok) { $('preset-status').textContent = '策略有解析错误，先修左栏再重读'; return; }
+  loadPresets(parsed.policy);
+  renderPresets();
+}
+
+function initPresets() {
+  const parsed = parsePolicyText(editorEl.value);
+  if (parsed.ok) loadPresets(parsed.policy);
+  else { presetStates = {}; presetApplied = {}; }
+  renderPresets();
+}
+
+// ---------- 保存 / 下载策略 ----------
+function setSaveStatus(text, tone) {
+  const el = $('save-status');
+  if (!el) return;
+  el.textContent = text || '';
+  el.dataset.tone = tone || '';
+}
+
+function shortPath(value) {
+  const parts = String(value).replace(/\\/g, '/').split('/');
+  return parts.length <= 2 ? String(value) : `…/${parts.slice(-2).join('/')}`;
+}
+
+async function savePolicy() {
+  const parsed = parsePolicyText(editorEl.value);
+  if (!parsed.ok) {
+    renderPolicyErrors(parsed.errors ?? []);
+    setSaveStatus('策略有解析错误，先修好再保存', 'bad');
+    return;
+  }
+  if (!Bridge) {
+    downloadPolicy();
+    return;
+  }
+  try {
+    const result = await Bridge.savePolicy(editorEl.value);
+    renderPolicyErrors([]);
+    setSaveStatus(
+      `已写入 ${result.rules} 条规则（${result.bytes} 字节）${result.backup ? `；旧版备份为 ${shortPath(result.backup)}` : '；这是第一份策略'}`,
+      'ok',
+    );
+  } catch (error) {
+    renderPolicyErrors(error.payload?.errors ?? []);
+    setSaveStatus(`未保存：${error.message}`, 'bad');
+  }
+}
+
 function downloadPolicy() {
   const blob = new Blob([editorEl.value], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -2311,7 +2741,7 @@ $('btn-reset').addEventListener('click', () => {
   runSimulation();
 });
 $('btn-apply-jsonl').addEventListener('click', applyJsonl);
-$('btn-download-policy').addEventListener('click', downloadPolicy);
+$('btn-download-policy').addEventListener('click', savePolicy);
 editorEl.addEventListener('input', () => {
   const parsed = parsePolicyText(editorEl.value);
   renderPolicyErrors(parsed.errors ?? []);
@@ -2319,6 +2749,10 @@ editorEl.addEventListener('input', () => {
   if (matrixReady() && parsed.ok && Matrix.changedCells(matrixStates, matrixApplied).length === 0) {
     loadMatrix(parsed.policy);
     renderMatrix();
+  }
+  if (presetsReady() && parsed.ok && Presets.changedItems(presetStates, presetApplied).length === 0) {
+    loadPresets(parsed.policy);
+    renderPresets();
   }
 });
 
@@ -2331,18 +2765,67 @@ $('btn-matrix-apply').addEventListener('click', applyMatrix);
 $('btn-matrix-revert').addEventListener('click', revertMatrix);
 $('btn-matrix-reload').addEventListener('click', reloadMatrixFromPolicy);
 
+$('preset-body').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-preset]');
+  if (!button) return;
+  cyclePreset(button.dataset.preset);
+});
+$('btn-preset-apply').addEventListener('click', applyPresets);
+$('btn-preset-reload').addEventListener('click', reloadPresetsFromPolicy);
+
 // ---------- 初始化 ----------
-editorEl.value = DEFAULT_POLICY;
-initMatrix();
-if (kernelReady()) {
-  kernelStatusEl.textContent = '内核已内联 · 可直接裁决';
-  runSimulation();
-} else {
-  kernelStatusEl.textContent = '内核未内联 · 模板预览态';
-  const parsed = parsePolicyText(DEFAULT_POLICY);
+function startWithPolicy(text) {
+  editorEl.value = text;
+  const parsed = parsePolicyText(text);
   renderPolicyErrors(parsed.errors ?? []);
-  resultEl.innerHTML = '<div class="empty">模板尚未内联内核：请在项目根目录运行 npm run build:editor，用 dist/guard-editor.html 打开完整功能。</div>';
+  initMatrix();
+  initPresets();
+  runSimulation();
 }
+
+function boot() {
+  if (kernelReady()) kernelStatusEl.textContent = '内核已内联 · 可直接裁决';
+  else kernelStatusEl.textContent = '内核未内联 · 模板预览态';
+
+  if (!kernelReady()) {
+    const parsed = parsePolicyText(DEFAULT_POLICY);
+    renderPolicyErrors(parsed.errors ?? []);
+    resultEl.innerHTML = '<div class="empty">模板尚未内联内核：请在项目根目录运行 npm run build:editor，用 dist/guard-editor.html 打开完整功能。</div>';
+    return;
+  }
+
+  if (!Bridge) {
+    startWithPolicy(DEFAULT_POLICY);
+    return;
+  }
+
+  // 服务模式：读的是真实 guard.policy，按钮改成直接保存。
+  $('btn-download-policy').textContent = '保存到 guard.policy';
+  const chip = $('source-chip');
+  chip.hidden = false;
+  chip.textContent = `已连本地服务 · ${shortPath(Bridge.policyPath)}`;
+  chip.title = Bridge.policyPath;
+  setSaveStatus('正在读取策略…');
+
+  const lede = $('matrix-lede');
+  if (lede) {
+    lede.innerHTML = `行是目录，列是「可读 / 可改」。点完按「应用到策略并模拟」，规则会写进左栏的 <span style="font-family:var(--mono)">guard.policy</span>（同 id 覆盖、新 id 追加），右栏随即重新裁决；满意后按左栏的「保存到 guard.policy」，直接写进 <span style="font-family:var(--mono)">${Bridge.policyPath}</span>（写前自动备份）——边界落在文件里，不是存在界面里。`;
+  }
+  const footer = $('page-footer');
+  if (footer) footer.textContent = `已连本地服务：页面读写的都是真实策略文件 ${Bridge.policyPath}；关闭服务不影响已保存的策略。`;
+
+  Bridge.loadPolicy().then((data) => {
+    const text = typeof data?.text === 'string' && data.text.trim() ? data.text : DEFAULT_POLICY;
+    startWithPolicy(text);
+    setSaveStatus(data?.exists ? `已载入 ${shortPath(Bridge.policyPath)}` : '策略文件不存在，已载入内置草案（点保存即写入）', data?.exists ? '' : 'bad');
+    if (data?.errors?.length) renderPolicyErrors(data.errors);
+  }).catch((error) => {
+    startWithPolicy(DEFAULT_POLICY);
+    setSaveStatus(`读策略失败：${error.message}（仍可编辑，保存会重试）`, 'bad');
+  });
+}
+
+boot();
 </script>
 </body>
 </html>

@@ -6,6 +6,13 @@
 
 ## 阶段
 
+- **v0.4.0 界面直接读写真实策略（2026-12-02）**
+  - `npm run editor`：新增 `tools/editor-server.mjs`，只绑 `127.0.0.1`、随机 token、校验 `Host` 与 `Origin`；`GET/PUT /api/policy` 读写真实 `~/.guard/guard.policy`，保存前用同一套解析器校验（不合法 400 并返回行号），写前备份 `guard.policy.bak-<时间戳>`，再用「临时文件 + rename」原子替换。
+  - 页面接入 bridge（`web/bridge.js`）：服务模式读真实策略、按钮变「保存到 guard.policy」；`dist` 产物本身仍零网络调用（守卫测试仍在），双击 `file://` 自动退回下载模式。踩到并修掉一个真问题：bridge 必须注入在页面脚本**之前**，否则启动时 `window.GuardBridge` 还不存在，页面会静默按静态模式跑。
+  - 新增「命令 / 网络 / 环境变量」预设面板（`web/presets.js`）：6 项 × 四态（默认/允许/需审批/禁止），默认态是真删规则；已有等价规则时标出（默认草案的 `net-allow`、`danger-exec` 会覆盖预设里的白名单与强推），避免「面板显示没配、实际已在放行」。`rm -rf`、强推、关机格式化、域名、`printenv` 五类都在真内核上验过。
+  - 内核补一格能力：`printenv TOKEN` / `env TOKEN` 这类显式读取，在 exec 事件里也能匹配 env 规则（`applicable` 放行 env 到 exec）；`echo $TOKEN` 明确不假装命中，写进 G1 §5 缺口。
+  - 打包与入口：`agent-guard`（`tools/cli-entry.mjs`，转发 setup / editor / guard CLI）与 `guard` 双 bin，`files` 白名单带上 `dist` / `web/bridge.js` / `tools` / `docs`，`private` 改 false。`npm pack` 产物 29 个文件、95 KB、无测试文件；tarball 装进临时项目后 `agent-guard --help`、`setup --dry-run`、`editor --help` 均正常。**未发布**：本机 `npm whoami` 报 `ENEEDAUTH`，发布需要账号凭据。
+  - 验收：`node --test` 102 项全过（新增服务 6、预设 9、打包 3）；CDP 真点验证：服务模式读到真实策略 → 矩阵/预设点格子 → 应用 → 保存落盘并留备份；预设「递归强制删除」连点三下到「禁止」，应用后策略里出现 `preset-rm-recursive`，保存后审计/文件均生效。
 - **v0.3.1 一键上手（2026-12-02）**
   - 新增 `tools/setup.mjs` + `npm run setup`：一条命令完成「写默认策略（已存在不动，`--force` 才覆盖）→ 备份后合并 PreToolUse 钩子（幂等、不动别人的钩子）→ 打印下一步」。附带 `--dry-run`（只看不写）、`--status`、`--uninstall`（只摘自己的，策略与日志保留）、`--settings/--policy/--log` 三个路径参数（测试用临时目录注入点）。
   - 钩子里的 node 路径不能无脑写 `process.execPath`：本机实测 PATH 上的 `node` 首选指向沙箱运行时、其次是 WindowsApps 应用别名，写进 `settings.json` 会随沙箱清理失效。改为「PATH 候选打分 + 真跑一次 `--version` 校验」，排除 `sandbox_runtime` / `node_modules` / 临时目录，优先标准安装，`GUARD_NODE` 可强制指定。
@@ -35,7 +42,8 @@
 4. **误拦率缺真实标注数据**：机制已就位（`label` / `check --label`），但还没在真实观察日志上标过一轮；G2 指标需要一次人工标注。
 5. **包装器剥离只认固定名单**：`find -delete`、`perl -e 'unlink …'`、自定义包装脚本（`./wrap.sh rm -rf /`）仍按字面处理；变量展开与 shell 别名映射也未做。
 6. **跨机并发不安全**：文件锁是进程级的，多台机器共写同一个日志文件仍会互相覆盖。
-7. **矩阵只覆盖读/写两类**：exec / 网络 / 环境变量不在矩阵里，仍需手写规则；矩阵也不支持排除（glob 无否定义），所以给「桌面」设禁止会连带禁掉桌面上的项目根，界面上有「连带覆盖」提示但无法自动规避。
+7. **矩阵只覆盖读/写两类**：exec / 网络 / 环境变量不在矩阵里。2026-12-02 已补 6 条常用预设（`rm -rf`、强推、关机格式化、域名白名单、其余外网、凭据变量），但仍是「常见清单」而非完整建模：任意命令/域名仍需手写；矩阵本身不支持排除（glob 无否定义），给「桌面」设禁止会连带禁掉桌面上的项目根，界面上有「连带覆盖」提示但无法自动规避。
+8. **还没发布到 npm**：包已能 `npm pack` 装进临时项目跑通（29 个文件 / 95 KB），但本机 `npm whoami` 报 `ENEEDAUTH`，`npx agent-guard` 这条路径要等有 npm 账号的人执行 `npm publish`。另外 npx 缓存目录被清理后，钩子里写死的绝对路径会失效——需要重新 `setup`。
 
 ## 范围变更记录
 

@@ -115,7 +115,9 @@ function pathHit(rule, paths, event, home) {
 
 function applicable(rule, event) {
   if (rule.effect === 'any') return true;
-  if (event.kind === 'exec') return ['exec', 'read', 'write'].includes(rule.effect);
+  // exec 事件里可能夹着环境变量读取（`printenv TOKEN`），所以 env 规则也要参与；
+  // 反过来 env 事件不参与 exec 规则——那里没有命令行。
+  if (event.kind === 'exec') return ['exec', 'read', 'write', 'env'].includes(rule.effect);
   return rule.effect === event.kind;
 }
 
@@ -143,6 +145,15 @@ export function decide(event, policy, opts = {}) {
     let hit = null;
     if (event.kind === 'exec') {
       if (rule.effect === 'exec' || rule.effect === 'any') hit = commandHit(rule, segments);
+      // `printenv TOKEN` / `env TOKEN` 这类显式读取，变量名就在命令行上，归一到 env 规则里比。
+      // `echo $TOKEN` 走 shell 展开，命令里只剩变量名本身，内核不能假装看见——那种情况不匹配。
+      if (!hit && rule.env.length > 0) {
+        const names = segments
+          .filter((seg) => ['printenv', 'env'].includes(baseName(seg.prog).toLowerCase()))
+          .flatMap((seg) => seg.args)
+          .filter((arg) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(arg));
+        if (names.length > 0) hit = envHit(rule, names);
+      }
       if (!hit && (rule.effect === 'read' || rule.effect === 'write' || rule.effect === 'any')) {
         if (!(rule.verdict === 'allow')) hit = pathHit(rule, paths, event, home);
       }

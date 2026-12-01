@@ -21,6 +21,24 @@ const KERNEL_ORDER = [
 // 目录权限矩阵是纯逻辑模块，和内核一样内联进单文件；它自己不带 import，内核函数由调用方注入。
 const MATRIX_ORDER = ['web/matrix.js'];
 
+// 「命令 / 网络 / 环境变量」预设也是纯逻辑模块，同样内联；合并/删除策略文本时由调用方注入 Matrix。
+const PRESET_ORDER = ['web/presets.js'];
+
+const PRESET_EXPORTS = [
+  'PRESET_STATES',
+  'PRESET_STATE_LABELS',
+  'PRESET_GROUPS',
+  'PRESET_ITEMS',
+  'presetRuleId',
+  'itemById',
+  'presetBlock',
+  'statesFromPolicy',
+  'changedItems',
+  'applyStates',
+  'removeRules',
+  'presetPreview',
+];
+
 const MATRIX_EXPORTS = [
   'MATRIX_EFFECTS',
   'MATRIX_STATES',
@@ -97,7 +115,7 @@ function main() {
   const distPath = path.join(root, DIST_REL);
 
   // 1. 先收集缺哪些内核文件，一次性报全，不边读边崩。
-  const missing = [...KERNEL_ORDER, ...MATRIX_ORDER]
+  const missing = [...KERNEL_ORDER, ...MATRIX_ORDER, ...PRESET_ORDER]
     .map((rel) => path.join(root, rel))
     .filter((file) => !fs.existsSync(file));
   if (missing.length > 0) {
@@ -115,13 +133,14 @@ function main() {
 
   // 2. 读内核与矩阵模块并裁剪。
   const diagnostics = [];
-  const stripped = [...KERNEL_ORDER, ...MATRIX_ORDER].map((rel) => {
+  const stripped = [...KERNEL_ORDER, ...MATRIX_ORDER, ...PRESET_ORDER].map((rel) => {
     const file = path.join(root, rel);
     const text = fs.readFileSync(file, 'utf8');
     return stripKernelSource(rel, text, diagnostics);
   });
   const kernelSource = stripped.slice(0, KERNEL_ORDER.length).join('\n\n');
-  const matrixSource = stripped.slice(KERNEL_ORDER.length).join('\n\n');
+  const matrixSource = stripped.slice(KERNEL_ORDER.length, KERNEL_ORDER.length + MATRIX_ORDER.length).join('\n\n');
+  const presetSource = stripped.slice(KERNEL_ORDER.length + MATRIX_ORDER.length).join('\n\n');
 
   if (diagnostics.length > 0) {
     fail([...diagnostics, '请对应主线文件修正为契约 §0 的单行 import / 顶格 export 后再构建。']);
@@ -156,6 +175,18 @@ function main() {
     '})();',
   ].join('\n');
 
+  const presetBlock = [
+    '(function () {',
+    "  'use strict';",
+    '',
+    presetSource,
+    '',
+    '  globalThis.GuardPresets = {',
+    ...PRESET_EXPORTS.map((name) => `    ${name},`),
+    '  };',
+    '})();',
+  ].join('\n');
+
   // 4. 注入模板唯一占位符。
   const template = fs.readFileSync(templatePath, 'utf8');
   const placeholderCount = template.split(PLACEHOLDER).length - 1;
@@ -164,7 +195,7 @@ function main() {
   }
 
   // 用函数替换避免 replacement 字符串把内核源码里的 $` / $' / $$ 当成特殊模式展开。
-  const dist = template.replace(PLACEHOLDER, () => `<script>\n${kernelBlock}\n\n${matrixBlock}\n</script>`);
+  const dist = template.replace(PLACEHOLDER, () => `<script>\n${kernelBlock}\n\n${matrixBlock}\n\n${presetBlock}\n</script>`);
 
   // 5. 产物自检：不允许任何外部引用。
   const forbiddenHits = [];
@@ -181,7 +212,7 @@ function main() {
   const normalized = dist.replace(/\r\n/g, '\n');
   fs.writeFileSync(distPath, normalized, 'utf8');
 
-  process.stdout.write(`[build-editor] 已生成 ${DIST_REL}（内联 ${KERNEL_ORDER.length} 个内核文件 + 目录权限矩阵）\n`);
+  process.stdout.write(`[build-editor] 已生成 ${DIST_REL}（内联 ${KERNEL_ORDER.length} 个内核文件 + 目录权限矩阵 + 命令/网络/环境变量预设）\n`);
 }
 
 main();

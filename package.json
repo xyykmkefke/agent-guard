@@ -1,17 +1,23 @@
 {
   "name": "agent-guard",
-  "version": "0.3.0",
-  "private": true,
+  "version": "0.4.0",
+  "private": false,
   "description": "Agent 执行前的边界层：统一策略文件 + 三态裁决 + 审批队列 + 审计链",
   "type": "module",
   "bin": {
+    "agent-guard": "./tools/cli-entry.mjs",
     "guard": "./src/cli.js"
   },
   "files": [
     "src",
     "dist",
+    "web/bridge.js",
     "schema",
-    "examples"
+    "examples",
+    "docs",
+    "tools",
+    "README.md",
+    "STATUS.md"
   ],
   "engines": {
     "node": ">=20"
@@ -20,6 +26,7 @@
     "test": "node --test",
     "build:editor": "node tools/build-editor.mjs",
     "demo": "node tools/demo.mjs",
+    "editor": "node tools/editor-server.mjs",
     "setup": "node tools/setup.mjs",
     "setup:status": "node tools/setup.mjs --status",
     "uninstall": "node tools/setup.mjs --uninstall",
@@ -29,7 +36,13 @@
     "agent",
     "guardrail",
     "policy",
-    "audit"
+    "audit",
+    "claude-code"
   ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xyykmkefke/agent-guard.git"
+  },
+  "homepage": "https://github.com/xyykmkefke/agent-guard#readme",
   "license": "MIT"
 }
