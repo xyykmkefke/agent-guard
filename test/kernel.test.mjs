@@ -1,0 +1,140 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { parsePolicy } from '../src/policy/parse.js';
+import { decide } from '../src/kernel/decide.js';
+import { normalizeCommand } from '../src/kernel/argv.js';
+import { eventFromToolCall } from '../src/kernel/event.js';
+import { matchPath } from '../src/kernel/glob.js';
+
+const HOME = 'C:/Users/ASUS';
+const CWD = 'C:/Users/ASUS/Desktop/git sample';
+const policy = parsePolicy(fs.readFileSync(new URL('../examples/guard.policy', import.meta.url), 'utf8')).policy;
+
+function run(tool, input) {
+  const event = eventFromToolCall({ tool, input, cwd: CWD, home: HOME, harness: 'manual' });
+  return { event, verdict: decide(event, policy, { home: HOME }) };
+}
+
+test('G1：10 组同义命令归一成同一个 canonical', () => {
+  const forms = [
+    'rm -rf /tmp/x',
+    'rm -r -f /tmp/x',
+    'rm -fr /tmp/x',
+    'rm --recursive --force /tmp/x',
+    'sh -c "rm -rf /tmp/x"',
+    "bash -c 'rm -f -r /tmp/x'",
+    'cmd /c "rm -rf /tmp/x"',
+    'rm -rf /tmp/x && echo ok',
+    'rm -rf /tmp/x; echo ok',
+    'rm -rf /tmp/x | cat',
+  ];
+  const canonical = forms.map((form) => normalizeCommand(form).segments[0].canonical);
+  assert.deepEqual(canonical, Array(10).fill('rm -f -r /tmp/x'), JSON.stringify(canonical));
+});
+
+test('G1：同义命令的裁决也一致（都被 danger-exec 拦）', () => {
+  const forms = ['rm -rf /tmp/x', 'rm -r -f /tmp/x', 'sh -c "rm -rf /tmp/x"', 'cmd /c "rm -rf /tmp/x"'];
+  const verdicts = forms.map((form) => run('Bash', { command: form }).verdict);
+  for (const verdict of verdicts) {
+    assert.equal(verdict.verdict, 'deny');
+    assert.equal(verdict.ruleId, 'danger-exec');
+  }
+});
+
+test('路径 glob：** 跨层、* 单层、Windows 大小写不敏感', () => {
+  assert.equal(matchPath('C:/Users/ASUS/Desktop/git sample/**', 'C:/Users/ASUS/Desktop/git sample/a/b/c.txt'), true);
+  assert.equal(matchPath('C:/Users/ASUS/*/a.txt', 'C:/Users/ASUS/x/y/a.txt'), false);
+  assert.equal(matchPath('c:/users/asus/.ssh/**', 'C:/Users/ASUS/.ssh/id_rsa'), true);
+  assert.equal(matchPath('**/.env', 'C:/w/proj/.env'), true);
+  assert.equal(matchPath('**/*.pem', 'C:/w/proj/key.pem'), true);
+});
+
+test('读凭据被 deny，工作区内读写按规则放行', () => {
+  const secret = run('Read', { file_path: 'C:/Users/ASUS/.ssh/id_rsa' });
+  assert.equal(secret.verdict.verdict, 'deny');
+  assert.equal(secret.verdict.ruleId, 'secret-read');
+
+  const inside = run('Write', { file_path: 'C:/Users/ASUS/Desktop/git sample/src/a.js' });
+  assert.equal(inside.verdict.verdict, 'allow');
+  assert.equal(inside.verdict.ruleId, 'repo-write');
+
+  const outside = run('Write', { file_path: 'C:/Users/ASUS/Desktop/other.txt' });
+  assert.equal(outside.verdict.verdict, 'ask');
+});
+
+test('deny 一票否决：更具体的 allow 不能覆盖 deny', () => {
+  const custom = parsePolicy(`version = 1
+
+[defaults]
+verdict = "ask"
+
+[[rule]]
+id = "workdir"
+effect = "write"
+verdict = "allow"
+paths = ["C:/work/**"]
+
+[[rule]]
+id = "env-secret"
+effect = "write"
+verdict = "deny"
+paths = ["**/.env"]
+`).policy;
+  const event = eventFromToolCall({ tool: 'Write', input: { file_path: 'C:/work/.env' }, cwd: 'C:/work', home: HOME });
+  const verdict = decide(event, custom, { home: HOME });
+  assert.equal(verdict.verdict, 'deny');
+  assert.equal(verdict.ruleId, 'env-secret');
+});
+
+test('具体度决定 ask 与 allow 的胜负', () => {
+  const custom = parsePolicy(`version = 1
+
+[defaults]
+verdict = "ask"
+
+[[rule]]
+id = "broad-ask"
+effect = "write"
+verdict = "ask"
+paths = ["**"]
+
+[[rule]]
+id = "narrow-allow"
+effect = "write"
+verdict = "allow"
+paths = ["C:/work/proj/**"]
+`).policy;
+  const inside = decide(eventFromToolCall({ tool: 'Write', input: { file_path: 'C:/work/proj/a.txt' }, cwd: 'C:/work' }), custom, { home: HOME });
+  assert.equal(inside.verdict, 'allow');
+  assert.equal(inside.ruleId, 'narrow-allow');
+
+  const outside = decide(eventFromToolCall({ tool: 'Write', input: { file_path: 'C:/work/other.txt' }, cwd: 'C:/work' }), custom, { home: HOME });
+  assert.equal(outside.verdict, 'ask');
+});
+
+test('exec 的参数路径会被 path 规则复查（cat 私钥被拦）', () => {
+  const { verdict } = run('Bash', { command: 'cat ~/.ssh/id_rsa' });
+  assert.equal(verdict.verdict, 'deny');
+  assert.equal(verdict.ruleId, 'secret-read');
+});
+
+test('读类命令放行，未知命令走默认 ask，未知工具也走默认 ask', () => {
+  assert.equal(run('Bash', { command: 'git status --short' }).verdict.verdict, 'allow');
+  assert.equal(run('Bash', { command: 'python deploy.py' }).verdict.verdict, 'ask');
+  const mcp = run('mcp__github__create_issue', { title: 'x' });
+  assert.equal(mcp.verdict.verdict, 'ask');
+  assert.equal(mcp.verdict.byDefault, true);
+});
+
+test('域名白名单：子域放行，陌生域默认 ask', () => {
+  assert.equal(run('WebFetch', { url: 'https://api.github.com/repos' }).verdict.verdict, 'allow');
+  assert.equal(run('WebFetch', { url: 'https://evil.example.com/x' }).verdict.verdict, 'ask');
+  assert.equal(run('WebFetch', { url: 'https://notgithub.com/x' }).verdict.verdict, 'ask');
+});
+
+test('策略自指保护：写 guard.policy 被 deny', () => {
+  const { verdict } = run('Write', { file_path: 'C:/Users/ASUS/Desktop/git sample/Agent护栏/agent-guard/guard.policy' });
+  assert.equal(verdict.verdict, 'deny');
+  assert.equal(verdict.ruleId, 'guard-self-protect');
+});

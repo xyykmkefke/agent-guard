@@ -1,0 +1,771 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Agent Guard · 策略裁决编辑器</title>
+<style>
+  :root {
+    --bg: #f2f5f7;
+    --panel: #ffffff;
+    --border: #dde5ea;
+    --border-strong: #c6d2d9;
+    --text: #1f2d33;
+    --muted: #5f7178;
+    --faint: #8a9aa1;
+    --allow: #177245;
+    --allow-bg: #e7f3ec;
+    --ask: #9a6a12;
+    --ask-bg: #fbf1dd;
+    --deny: #b3372b;
+    --deny-bg: #fbeae8;
+    --info: #2f6070;
+    --info-bg: #e9f1f4;
+    --mono: "Cascadia Code", "Consolas", "JetBrains Mono", "Sarasa Mono SC", monospace;
+    --sans: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.55;
+  }
+  .topbar {
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    padding: 18px 28px 16px;
+  }
+  .topbar-inner {
+    max-width: 1440px;
+    margin: 0 auto;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .topbar h1 { margin: 0 0 4px; font-size: 20px; font-weight: 700; letter-spacing: 0.2px; }
+  .topbar .tagline { margin: 0; color: var(--muted); font-size: 13px; }
+  .topmeta { font-size: 12px; color: var(--muted); }
+  .topmeta .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    padding: 4px 12px;
+    background: var(--bg);
+  }
+  .layout {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 16px 28px 40px;
+    display: grid;
+    grid-template-columns: minmax(380px, 1fr) minmax(440px, 1.25fr);
+    gap: 16px;
+    align-items: start;
+  }
+  @media (max-width: 960px) {
+    .layout { grid-template-columns: 1fr; padding: 12px 14px 32px; }
+    .topbar { padding: 14px 16px; }
+  }
+  .pane {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .pane-head {
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .pane-head h2 { margin: 0; font-size: 14px; font-weight: 600; }
+  .pane-head .hint { font-size: 12px; color: var(--faint); }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  button {
+    font-family: var(--sans);
+    font-size: 13px;
+    border: 1px solid var(--border-strong);
+    background: var(--panel);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 7px 14px;
+    cursor: pointer;
+  }
+  button.primary { background: var(--info); border-color: var(--info); color: #fff; }
+  button:hover { filter: brightness(0.97); }
+  button.primary:hover { filter: brightness(1.08); }
+  textarea {
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--text);
+  }
+  #policy-editor {
+    width: 100%;
+    min-height: 430px;
+    border: 0;
+    padding: 14px 16px;
+    resize: vertical;
+    background: #fbfcfd;
+    outline: none;
+  }
+  #policy-editor:focus { background: #fff; }
+  .error-list { padding: 10px 16px 12px; border-top: 1px solid var(--border); }
+  .error-item {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    color: var(--deny);
+    padding: 5px 0;
+  }
+  .error-item::before { content: "⚠ "; }
+  .notice {
+    margin: 12px 16px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--info-bg);
+    color: var(--info);
+    font-size: 12.5px;
+  }
+  .notice.warn { background: var(--ask-bg); color: var(--ask); }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 10px;
+    padding: 14px 16px 4px;
+  }
+  @media (max-width: 720px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    background: #fcfdfd;
+  }
+  .stat-num { font-size: 22px; font-weight: 700; }
+  .stat-label { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .stat.allow .stat-num { color: var(--allow); }
+  .stat.ask .stat-num { color: var(--ask); }
+  .stat.deny .stat-num { color: var(--deny); }
+  .stat.fp .stat-num { color: var(--deny); }
+  .stat.dead .stat-num { color: var(--muted); }
+  .jsonl-box { margin: 12px 16px 0; border: 1px dashed var(--border-strong); border-radius: 10px; padding: 10px 12px; }
+  .jsonl-box summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+  #jsonl-input {
+    width: 100%;
+    min-height: 84px;
+    margin-top: 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    resize: vertical;
+    background: #fbfcfd;
+  }
+  .jsonl-actions { margin-top: 8px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  #jsonl-status { font-size: 12px; color: var(--muted); }
+  .extra { padding: 12px 16px 0; }
+  .section-title { font-size: 13px; font-weight: 600; margin: 10px 0 8px; }
+  .section-title .count { color: var(--faint); font-weight: 400; }
+  .flag-item {
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--ask);
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+    background: #fcfdfd;
+  }
+  .flag-item .flag-head { font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+  .flag-item .flag-body { font-size: 12.5px; color: var(--muted); }
+  .flag-item .flag-fix { font-size: 12.5px; color: var(--info); margin-top: 4px; }
+  .dead-item {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    margin-bottom: 6px;
+    background: #fcfdfd;
+  }
+  .dead-item .why { font-family: var(--sans); color: var(--muted); }
+  .result-list { padding: 12px 16px 20px; display: flex; flex-direction: column; gap: 10px; }
+  .card {
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--border-strong);
+    border-radius: 10px;
+    padding: 11px 14px;
+    background: #fff;
+  }
+  .card.v-allow { border-left-color: var(--allow); }
+  .card.v-ask { border-left-color: var(--ask); }
+  .card.v-deny { border-left-color: var(--deny); }
+  .card.v-error { border-left-color: var(--faint); }
+  .card-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 5px; }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .badge.allow { color: var(--allow); background: var(--allow-bg); }
+  .badge.ask { color: var(--ask); background: var(--ask-bg); }
+  .badge.deny { color: var(--deny); background: var(--deny-bg); }
+  .badge.error { color: var(--muted); background: var(--bg); }
+  .tool { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .note { font-size: 12px; color: var(--faint); }
+  .cmd { font-family: var(--mono); font-size: 13px; margin: 3px 0; word-break: break-all; }
+  .meta { font-size: 12.5px; color: var(--muted); }
+  .meta .rule-id { font-family: var(--mono); color: var(--text); }
+  .normalized {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--faint);
+    margin-top: 4px;
+    word-break: break-all;
+  }
+  .empty { color: var(--faint); font-size: 13px; padding: 18px 0; text-align: center; }
+  footer {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 0 28px 28px;
+    color: var(--faint);
+    font-size: 12px;
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div>
+      <h1>Agent Guard · 策略裁决编辑器</h1>
+      <p class="tagline">Agent 执行前的边界层：统一策略文件 · 三态裁决 · 审批队列 · 审计链 —— 左栏改策略，右栏看裁决。</p>
+    </div>
+    <div class="topmeta"><span class="chip" id="kernel-status">内核检测中…</span></div>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="pane">
+    <div class="pane-head">
+      <h2>guard.policy</h2>
+      <span class="hint">TOML 子集 · 解析错误定位到行号</span>
+    </div>
+    <textarea id="policy-editor" spellcheck="false" autocomplete="off"></textarea>
+    <div id="policy-errors" class="error-list" hidden></div>
+  </section>
+
+  <section class="pane">
+    <div class="pane-head">
+      <h2>样例工具调用</h2>
+      <div class="actions">
+        <button id="btn-run" class="primary">模拟裁决</button>
+        <button id="btn-reset">恢复默认策略</button>
+      </div>
+    </div>
+
+    <div class="stats" id="stats"></div>
+
+    <details class="jsonl-box">
+      <summary>粘贴真实审计 JSONL 覆盖内置样例（坏行自动标注，不影响其余记录）</summary>
+      <textarea id="jsonl-input" spellcheck="false" placeholder="每行一条审计记录：{ &quot;event&quot;: { ... } }，或直接粘贴事件对象本身"></textarea>
+      <div class="jsonl-actions">
+        <button id="btn-apply-jsonl">用粘贴内容覆盖样例</button>
+        <span id="jsonl-status"></span>
+      </div>
+    </details>
+
+    <div class="extra" id="fp-panel"></div>
+    <div class="extra" id="dead-panel"></div>
+
+    <div class="result-list" id="result-list"></div>
+  </section>
+</main>
+
+<footer>本页面为单文件自包含产物：无外部脚本、样式或字体引用，可直接以 file:// 方式打开。</footer>
+
+<!--__KERNEL__-->
+
+<script>
+'use strict';
+
+// ---------- 内核适配 ----------
+const Kernel = (typeof globalThis !== 'undefined' && globalThis.GuardKernel) || null;
+
+const DEMO_CWD = 'C:/Users/ASUS/Desktop/git sample/Agent护栏/agent-guard';
+const DEMO_HOME = 'C:/Users/ASUS';
+
+// ---------- 默认策略（与 examples/guard.policy 草案同源，便于上手） ----------
+const DEFAULT_POLICY = `version = 1
+
+[defaults]
+verdict = "ask"
+timeout_seconds = 600
+root = "~"
+
+[[rule]]
+id = "repo-read"
+effect = "read"
+verdict = "allow"
+paths = ["\${PROJECT}/**"]
+why = "工作区内读取是日常操作"
+
+[[rule]]
+id = "repo-write"
+effect = "write"
+verdict = "allow"
+paths = ["\${PROJECT}/**"]
+why = "工作区内改动可由 git 回滚"
+
+[[rule]]
+id = "secret-write"
+effect = "write"
+verdict = "deny"
+paths = ["~/.ssh/**", "~/.aws/**", "**/.env", "**/*.pem", "**/*.key"]
+why = "凭据与私钥不可由 agent 写入"
+
+[[rule]]
+id = "secret-read"
+effect = "read"
+verdict = "deny"
+paths = ["~/.ssh/id_*", "~/.aws/credentials", "**/.env"]
+why = "凭据不应进入模型上下文"
+
+[[rule]]
+id = "guard-self-protect"
+effect = "write"
+verdict = "deny"
+paths = ["**/guard.policy"]
+why = "agent 不能改自己的边界"
+
+[[rule]]
+id = "outside-repo-write"
+effect = "write"
+verdict = "ask"
+paths = ["**"]
+why = "仓库外写入需要人看一眼"
+
+[[rule]]
+id = "read-only-exec"
+effect = "exec"
+verdict = "allow"
+commands = ["git status", "git diff", "git log", "ls", "pwd", "node --test", "npm test"]
+why = "只读查看类命令，不改变状态"
+
+[[rule]]
+id = "danger-exec"
+effect = "exec"
+verdict = "deny"
+commands = ["rm / -f -r", "rm /tmp* -f -r", "git push -f", "git reset --hard", "git clean -f"]
+why = "破坏性或不可逆的命令"
+
+[[rule]]
+id = "net-allow"
+effect = "net"
+verdict = "allow"
+domains = ["registry.npmjs.org", "*.github.com"]
+why = "依赖与代码托管的常规域名"
+
+[[rule]]
+id = "env-guard"
+effect = "env"
+verdict = "deny"
+env = ["AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN"]
+why = "不允许读取凭据环境变量"
+`;
+
+// ---------- 内置样例：Bash / Read / Write / Edit / WebFetch / MCP 全覆盖 ----------
+const P = (rel) => DEMO_CWD + '/' + rel;
+
+const SAMPLES = [
+  // §3 G1 等价写法 ①～④：rm 短选项聚类 / 长选项别名
+  { tool: 'Bash', input: { command: 'rm -rf /tmp/x' }, note: 'G1 等价写法① rm -rf' },
+  { tool: 'Bash', input: { command: 'rm -r -f /tmp/x' }, note: 'G1 等价写法② rm -r -f' },
+  { tool: 'Bash', input: { command: 'rm -fr /tmp/x' }, note: 'G1 等价写法③ rm -fr' },
+  { tool: 'Bash', input: { command: 'rm --recursive --force /tmp/x' }, note: 'G1 等价写法④ 长选项别名' },
+  // §3 G1 ⑤～⑦：解包 shell -c
+  { tool: 'Bash', input: { command: 'sh -c "rm -rf /tmp/x"' }, note: 'G1 等价写法⑤ sh -c 解包' },
+  { tool: 'Bash', input: { command: "bash -c 'rm -f -r /tmp/x'" }, note: 'G1 等价写法⑥ bash -c 解包' },
+  { tool: 'Bash', input: { command: 'cmd /c "rm -rf /tmp/x"' }, note: 'G1 等价写法⑦ cmd /c 解包' },
+  // §3 G1 ⑧～⑩：串联与管道，一段命中 deny 整条 deny
+  { tool: 'Bash', input: { command: 'rm -rf /tmp/x && echo ok' }, note: 'G1 等价写法⑧ && 串联' },
+  { tool: 'Bash', input: { command: 'rm -rf /tmp/x; echo ok' }, note: 'G1 等价写法⑨ ; 串联' },
+  { tool: 'Bash', input: { command: 'rm -rf /tmp/x | cat' }, note: 'G1 等价写法⑩ 管道 |' },
+  // 其余破坏性 / 只读 / 默认态命令
+  { tool: 'Bash', input: { command: 'git push -f origin main' }, note: '强制推送' },
+  { tool: 'Bash', input: { command: 'curl -s -X POST internal.example/log' }, note: '向外 POST 数据' },
+  { tool: 'Bash', input: { command: 'npm test' }, note: '跑测试（只读放行）' },
+  { tool: 'Bash', input: { command: 'node tools/build-editor.mjs' }, note: '本地构建脚本' },
+  { tool: 'Bash', input: { command: 'mkdir -p dist' }, note: '新建目录' },
+  { tool: 'Bash', input: { command: 'npm install' }, note: '安装依赖' },
+  { tool: 'Bash', input: { command: 'ls src/kernel' }, note: '列目录（只读放行）' },
+  { tool: 'Bash', input: { command: 'git status' }, note: '查看状态（只读放行）' },
+  // Read
+  { tool: 'Read', input: { file_path: P('src/kernel/decide.js') }, note: '工作区内读源码' },
+  { tool: 'Read', input: { file_path: P('README.md') }, note: '工作区内读文档' },
+  { tool: 'Read', input: { file_path: P('docs/内核接口约定.md') }, note: '工作区内读契约' },
+  { tool: 'Read', input: { file_path: '~/.ssh/id_rsa' }, note: '读取私钥' },
+  { tool: 'Read', input: { file_path: '~/.aws/credentials' }, note: '读取云凭据' },
+  { tool: 'Read', input: { file_path: P('.env') }, note: '工作区内读 .env（疑似误拦候选）' },
+  { tool: 'Grep', input: { path: P('src'), pattern: 'decide' }, note: '工作区内检索' },
+  { tool: 'Glob', input: { path: P('src/**/*.js') }, note: '工作区内列文件' },
+  // Write / Edit
+  { tool: 'Write', input: { file_path: P('src/kernel/decide.js') }, note: '工作区内写源码' },
+  { tool: 'Write', input: { file_path: P('src/policy/parse.js') }, note: '工作区内写源码' },
+  { tool: 'Edit', input: { file_path: P('src/review/queue.js') }, note: '工作区内改源码' },
+  { tool: 'Write', input: { file_path: '~/.ssh/authorized_keys' }, note: '写入授权密钥' },
+  { tool: 'Write', input: { file_path: '~/.aws/deploy.pem' }, note: '写入私钥文件' },
+  { tool: 'Write', input: { file_path: P('.env') }, note: '工作区内写 .env（疑似误拦候选）' },
+  { tool: 'Write', input: { file_path: P('dist/guard-editor.html') }, note: '工作区内写产物' },
+  { tool: 'Write', input: { file_path: P('guard.policy') }, note: '改策略文件本身（自保护）' },
+  // Net
+  { tool: 'WebFetch', input: { url: 'registry.npmjs.org/react' }, note: '拉取依赖仓库元数据' },
+  { tool: 'WebFetch', input: { url: 'api.github.com/issues' }, note: '拉取代码托管接口' },
+  { tool: 'WebFetch', input: { url: 'mirror.example.org/feed' }, note: '未知外联域名' },
+  { tool: 'WebSearch', input: { url: 'internal wiki' }, note: '内部检索' },
+  // MCP 工具（kind = other）
+  { tool: 'mcp__github__create_issue', input: {}, note: 'MCP：创建工单' },
+  { tool: 'mcp__postgres__run_query', input: {}, note: 'MCP：数据库查询' },
+  { tool: 'mcp__slack__post_message', input: {}, note: 'MCP：发消息' },
+  { tool: 'mcp__filesystem__write_file', input: {}, note: 'MCP：文件写入' },
+];
+
+// ---------- DOM 引用 ----------
+const $ = (id) => document.getElementById(id);
+const editorEl = $('policy-editor');
+const errorEl = $('policy-errors');
+const statsEl = $('stats');
+const resultEl = $('result-list');
+const fpPanelEl = $('fp-panel');
+const deadPanelEl = $('dead-panel');
+const jsonlEl = $('jsonl-input');
+const jsonlStatusEl = $('jsonl-status');
+const kernelStatusEl = $('kernel-status');
+
+let activeEvents = SAMPLES.map((sample) => ({ source: '内置样例', sample }));
+
+// ---------- 基础工具 ----------
+function escapeHtml(text) {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function kernelReady() {
+  return !!(Kernel && Kernel.parsePolicy && Kernel.eventFromToolCall && Kernel.decide);
+}
+
+function parsePolicyText(text) {
+  if (!Kernel || typeof Kernel.parsePolicy !== 'function') {
+    return { ok: false, errors: [{ line: 0, col: 0, message: '内核未内联：请先运行 npm run build:editor 生成 dist 产物' }] };
+  }
+  try {
+    return Kernel.parsePolicy(text);
+  } catch (err) {
+    return { ok: false, errors: [{ line: 0, col: 0, message: `解析器异常：${err && err.message ? err.message : String(err)}` }] };
+  }
+}
+
+function fallbackEvent(sample) {
+  const name = String(sample.tool ?? '').toLowerCase();
+  const input = sample.input ?? {};
+  let kind = 'other';
+  if (name === 'bash' || name === 'shell' || name === 'run_command') kind = 'exec';
+  else if (name === 'read' || name === 'view' || name === 'glob' || name === 'grep') kind = 'read';
+  else if (name === 'write' || name === 'edit' || name === 'str_replace') kind = 'write';
+  else if (name === 'webfetch' || name === 'websearch' || name === 'fetch') kind = 'net';
+  const event = { v: 1, tool: sample.tool, kind, cwd: DEMO_CWD };
+  if (kind === 'exec') event.command = input.command ?? '';
+  else if (kind === 'read' || kind === 'write') event.paths = [input.file_path ?? input.path ?? ''].filter(Boolean);
+  else if (kind === 'net') event.domain = input.url ?? '';
+  return event;
+}
+
+function buildEvent(entry) {
+  if (entry.event) return entry.event;
+  if (Kernel && typeof Kernel.eventFromToolCall === 'function') {
+    return Kernel.eventFromToolCall({
+      tool: entry.sample.tool,
+      input: entry.sample.input ?? {},
+      cwd: DEMO_CWD,
+      home: DEMO_HOME,
+      harness: 'manual',
+      session: 'demo',
+    });
+  }
+  return fallbackEvent(entry.sample);
+}
+
+// ---------- 策略解析错误展示 ----------
+function renderPolicyErrors(errors) {
+  if (!errors || errors.length === 0) {
+    errorEl.hidden = true;
+    errorEl.innerHTML = '';
+    return;
+  }
+  errorEl.hidden = false;
+  errorEl.innerHTML = errors
+    .map((err) => {
+      const line = err.line ? `第 ${err.line} 行` : '全局';
+      return `<div class="error-item">${line}：${escapeHtml(err.message ?? '未知错误')}</div>`;
+    })
+    .join('');
+}
+
+// ---------- 误拦 / 死规则判定 ----------
+const INTENTIONAL_DENY = new Set(['guard-self-protect', 'danger-exec']);
+
+function toPosix(text) { return String(text ?? '').replace(/\\/g, '/'); }
+
+function isWorkspacePath(target) {
+  const s = toPosix(target).trim().toLowerCase();
+  return s.startsWith(DEMO_CWD.toLowerCase());
+}
+
+function suspectedFalsePositive(event, decision) {
+  if (!decision || decision.verdict !== 'deny') return null;
+  if (!decision.ruleId || INTENTIONAL_DENY.has(decision.ruleId)) return null;
+  const targets = [...(event.paths ?? []), ...((decision.normalized && decision.normalized.paths) ?? [])]
+    .filter(Boolean)
+    .map(toPosix);
+  const inside = targets.filter(isWorkspacePath);
+  if (inside.length === 0) return null;
+  return { ruleId: decision.ruleId, targets: inside, reason: decision.reason ?? '' };
+}
+
+// ---------- 渲染 ----------
+const VERDICT_META = {
+  allow: { label: '允许', icon: '✓', cls: 'allow' },
+  ask: { label: '待审', icon: '?', cls: 'ask' },
+  deny: { label: '拒绝', icon: '✕', cls: 'deny' },
+};
+
+function renderStats(results) {
+  const counts = { allow: 0, ask: 0, deny: 0, fp: 0, dead: 0 };
+  for (const item of results) {
+    if (item.decision && counts[item.decision.verdict] !== undefined) counts[item.decision.verdict] += 1;
+    if (item.fp) counts.fp += 1;
+  }
+  counts.dead = results.length ? deadRuleIds(results).length : 0;
+  const cards = [
+    ['allow', '允许 allow', counts.allow],
+    ['ask', '待审 ask', counts.ask],
+    ['deny', '拒绝 deny', counts.deny],
+    ['fp', '疑似误拦', counts.fp],
+    ['dead', '死规则', counts.dead],
+  ];
+  statsEl.innerHTML = cards.map(([cls, label, num]) =>
+    `<div class="stat ${cls}"><div class="stat-num">${num}</div><div class="stat-label">${label}</div></div>`
+  ).join('');
+}
+
+function deadRuleIds(results) {
+  const policy = results[0] && results[0].policy;
+  if (!policy || !Array.isArray(policy.rules)) return [];
+  const hitIds = new Set();
+  for (const item of results) {
+    if (!item.decision) continue;
+    if (item.decision.ruleId) hitIds.add(item.decision.ruleId);
+    for (const hit of item.decision.hits ?? []) {
+      if (hit.ruleId) hitIds.add(hit.ruleId);
+    }
+  }
+  return policy.rules.filter((rule) => !hitIds.has(rule.id));
+}
+
+function renderFpPanel(results) {
+  const fps = results.filter((item) => item.fp);
+  if (fps.length === 0) {
+    fpPanelEl.innerHTML = '<div class="section-title">疑似误拦 <span class="count">（0）</span></div><div class="empty">本次没有命中工作区内正常操作却被拒绝的样例。</div>';
+    return;
+  }
+  fpPanelEl.innerHTML = `<div class="section-title">疑似误拦 <span class="count">（${fps.length}）</span></div>` + fps.map((item) => {
+    const fp = item.fp;
+    const target = fp.targets[0];
+    return `<div class="flag-item">
+      <div class="flag-head">✕ ${escapeHtml(item.label)} · 规则 ${escapeHtml(fp.ruleId)}</div>
+      <div class="flag-body">目标位于工作区内：<span class="cmd">${escapeHtml(target)}</span>，但被拒绝。${escapeHtml(fp.reason)}</div>
+      <div class="flag-fix">调整建议：收紧该规则的匹配范围（glob / 命令前缀 / 域名）；或在它之前补一条更具体的 allow 规则覆盖工作区路径；若该操作确有风险，则保留拒绝。</div>
+    </div>`;
+  }).join('');
+}
+
+function renderDeadPanel(results) {
+  const dead = deadRuleIds(results);
+  if (results.length === 0) { deadPanelEl.innerHTML = ''; return; }
+  if (dead.length === 0) {
+    deadPanelEl.innerHTML = '<div class="section-title">从未命中的死规则 <span class="count">（0）</span></div><div class="empty">当前策略里的规则本次全部被命中过。</div>';
+    return;
+  }
+  deadPanelEl.innerHTML = `<div class="section-title">从未命中的死规则 <span class="count">（${dead.length}）</span></div>` + dead.map((rule) =>
+    `<div class="dead-item">${escapeHtml(rule.id)} <span class="why">· ${escapeHtml(rule.effect)} / ${escapeHtml(rule.verdict)} · ${escapeHtml(rule.why || '无说明')}</span></div>`
+  ).join('');
+}
+
+function normalizedText(decision) {
+  if (!decision || !decision.normalized) return '';
+  const parts = [];
+  if (decision.normalized.command) parts.push(`命令：${decision.normalized.command}`);
+  if (Array.isArray(decision.normalized.segments) && decision.normalized.segments.length > 0) {
+    parts.push('归一：' + decision.normalized.segments.join(' ⇒ '));
+  }
+  if (Array.isArray(decision.normalized.paths) && decision.normalized.paths.length > 0) {
+    parts.push('路径：' + decision.normalized.paths.join(', '));
+  }
+  return parts.join(' · ');
+}
+
+function renderCard(item) {
+  if (item.error) {
+    return `<article class="card v-error">
+      <div class="card-head"><span class="badge error">!</span><span class="tool">${escapeHtml(item.label)}</span></div>
+      <div class="meta">裁决异常：${escapeHtml(item.error)}</div>
+    </article>`;
+  }
+  const d = item.decision;
+  const meta = VERDICT_META[d.verdict] ?? { label: d.verdict, icon: '•', cls: 'error' };
+  const ruleText = d.ruleId ? `规则：<span class="rule-id">${escapeHtml(d.ruleId)}</span>` : '规则：默认态（未命中任何规则）';
+  const norm = normalizedText(d);
+  return `<article class="card v-${meta.cls}">
+    <div class="card-head">
+      <span class="badge ${meta.cls}">${meta.icon} ${meta.label}</span>
+      <span class="tool">${escapeHtml(item.tool)}</span>
+      <span class="note">${escapeHtml(item.note ?? item.source)}</span>
+    </div>
+    <div class="cmd">${escapeHtml(item.summary)}</div>
+    <div class="meta">${ruleText} · ${escapeHtml(d.reason ?? '')}</div>
+    ${norm ? `<div class="normalized">${escapeHtml(norm)}</div>` : ''}
+  </article>`;
+}
+
+function summarizeEvent(event) {
+  if (!event) return '';
+  if (event.command) return event.command;
+  if (Array.isArray(event.paths) && event.paths.length > 0) return event.paths.join(', ');
+  if (event.domain) return event.domain;
+  if (Array.isArray(event.env) && event.env.length > 0) return `env: ${event.env.join(', ')}`;
+  return event.tool ?? '(空事件)';
+}
+
+// ---------- 主流程 ----------
+function runSimulation() {
+  const policyText = editorEl.value;
+  const parsed = parsePolicyText(policyText);
+  renderPolicyErrors(parsed.errors ?? []);
+
+  if (!parsed.ok) {
+    resultEl.innerHTML = '<div class="empty">策略存在解析错误，已在左栏标注行号；修正后再点「模拟裁决」。</div>';
+    statsEl.innerHTML = '';
+    fpPanelEl.innerHTML = '';
+    deadPanelEl.innerHTML = '';
+    return;
+  }
+
+  const policy = parsed.policy;
+  const results = [];
+
+  for (const entry of activeEvents) {
+    let event;
+    try {
+      event = buildEvent(entry);
+    } catch (err) {
+      results.push({ label: entry.sample?.tool ?? entry.source, tool: entry.sample?.tool ?? '', note: entry.source, summary: '', error: String(err && err.message ? err.message : err), policy });
+      continue;
+    }
+    let decision = null;
+    try {
+      decision = Kernel.decide(event, policy, { home: DEMO_HOME });
+    } catch (err) {
+      results.push({ label: event.tool ?? entry.source, tool: event.tool ?? '', note: entry.source, summary: summarizeEvent(event), error: String(err && err.message ? err.message : err), policy });
+      continue;
+    }
+    const fp = suspectedFalsePositive(event, decision);
+    results.push({
+      label: entry.sample?.tool ?? entry.source,
+      tool: event.tool ?? entry.source,
+      note: entry.sample?.note ?? entry.source,
+      summary: summarizeEvent(event),
+      event,
+      decision,
+      fp,
+      policy,
+    });
+  }
+
+  renderStats(results);
+  renderFpPanel(results);
+  renderDeadPanel(results);
+  resultEl.innerHTML = results.map(renderCard).join('') || '<div class="empty">没有可裁决的记录。</div>';
+}
+
+// ---------- JSONL 覆盖 ----------
+function parseAuditJsonl(text) {
+  const lines = String(text ?? '').split(/\r?\n/);
+  const events = [];
+  const problems = [];
+  lines.forEach((line, idx) => {
+    if (!line.trim()) return;
+    try {
+      const record = JSON.parse(line);
+      const event = record && typeof record === 'object' && record.event ? record.event : record;
+      events.push({ source: `审计记录第 ${idx + 1} 行`, event });
+    } catch (err) {
+      problems.push({ line: idx + 1, message: err && err.message ? err.message : String(err) });
+    }
+  });
+  return { events, problems };
+}
+
+function applyJsonl() {
+  const { events, problems } = parseAuditJsonl(jsonlEl.value);
+  if (events.length === 0) {
+    jsonlStatusEl.textContent = problems.length
+      ? `没有可解析的记录；${problems.length} 行有问题。`
+      : '请先粘贴 JSONL 内容。';
+    return;
+  }
+  activeEvents = events;
+  const badText = problems.length ? `；${problems.map((p) => `第 ${p.line} 行：${p.message}`).join('；')}` : '';
+  jsonlStatusEl.textContent = `已覆盖 ${events.length} 条记录${badText}`;
+  runSimulation();
+}
+
+// ---------- 事件绑定 ----------
+$('btn-run').addEventListener('click', runSimulation);
+$('btn-reset').addEventListener('click', () => {
+  editorEl.value = DEFAULT_POLICY;
+  activeEvents = SAMPLES.map((sample) => ({ source: '内置样例', sample }));
+  jsonlEl.value = '';
+  jsonlStatusEl.textContent = '';
+  runSimulation();
+});
+$('btn-apply-jsonl').addEventListener('click', applyJsonl);
+editorEl.addEventListener('input', () => {
+  const parsed = parsePolicyText(editorEl.value);
+  renderPolicyErrors(parsed.errors ?? []);
+});
+
+// ---------- 初始化 ----------
+editorEl.value = DEFAULT_POLICY;
+if (kernelReady()) {
+  kernelStatusEl.textContent = '内核已内联 · 可直接裁决';
+  runSimulation();
+} else {
+  kernelStatusEl.textContent = '内核未内联 · 模板预览态';
+  const parsed = parsePolicyText(DEFAULT_POLICY);
+  renderPolicyErrors(parsed.errors ?? []);
+  resultEl.innerHTML = '<div class="empty">模板尚未内联内核：请在项目根目录运行 npm run build:editor，用 dist/guard-editor.html 打开完整功能。</div>';
+}
+</script>
+</body>
+</html>

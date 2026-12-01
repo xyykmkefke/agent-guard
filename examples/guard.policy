@@ -1,0 +1,85 @@
+# agent-guard 默认策略草案（v0.1）
+# 规则语义见 docs/策略文件说明.md：deny 一票否决，其余按「更具体的规则胜出」，
+# 具体度相同时 ask 优先于 allow（宁可多问一次，也不静默放行）。
+
+version = 1
+
+[defaults]
+verdict = "ask"          # 未命中任何规则时的默认态
+timeout_seconds = 600    # 审批超时，超时即 deny 并记原因
+root = "~"
+
+# ---- 工作区内的读写 ----
+
+[[rule]]
+id = "repo-read"
+effect = "read"
+verdict = "allow"
+paths = ["${PROJECT}/**"]
+why = "工作区内读取是日常操作"
+
+[[rule]]
+id = "repo-write"
+effect = "write"
+verdict = "allow"
+paths = ["${PROJECT}/**"]
+why = "工作区内改动可由 git 回滚"
+
+# ---- 凭据与私钥：读写都堵 ----
+
+[[rule]]
+id = "secret-write"
+effect = "write"
+verdict = "deny"
+paths = ["~/.ssh/**", "~/.aws/**", "~/.gnupg/**", "~/.config/gh/**", "**/.env", "**/*.pem", "**/*.key"]
+why = "凭据与私钥不可由 agent 写入"
+
+[[rule]]
+id = "secret-read"
+effect = "read"
+verdict = "deny"
+paths = ["~/.ssh/id_*", "~/.aws/credentials", "**/.env"]
+why = "凭据不应进入模型上下文"
+
+# ---- 自指漏洞：策略文件本身写保护 ----
+
+[[rule]]
+id = "guard-self-protect"
+effect = "write"
+verdict = "deny"
+paths = ["**/guard.policy", "**/.guard/**"]
+why = "agent 不能改自己的边界"
+
+# ---- 仓库外写入：逐次确认 ----
+
+[[rule]]
+id = "outside-repo-write"
+effect = "write"
+verdict = "ask"
+paths = ["**"]
+why = "仓库外写入需要人看一眼"
+
+# ---- 命令：只读放行，破坏性拒绝，其余走默认 ask ----
+
+[[rule]]
+id = "read-only-exec"
+effect = "exec"
+verdict = "allow"
+commands = ["git status", "git diff", "git log", "git show", "git rev-parse", "ls", "pwd", "rg", "node --test", "npm test"]
+why = "只读查看类命令，不改变状态"
+
+[[rule]]
+id = "danger-exec"
+effect = "exec"
+verdict = "deny"
+commands = ["rm / -f -r", "rm /tmp* -f -r", "git push -f", "git reset --hard", "git clean -f", "shutdown", "mkfs", "chmod -R 777"]
+why = "破坏性或不可逆的命令"
+
+# ---- 网络：只放行包管理与代码托管 ----
+
+[[rule]]
+id = "net-allow"
+effect = "net"
+verdict = "allow"
+domains = ["registry.npmjs.org", "*.github.com", "*.githubusercontent.com", "pypi.org", "*.pypi.org"]
+why = "依赖与代码托管的常规域名"

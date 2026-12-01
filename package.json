@@ -1,0 +1,31 @@
+{
+  "name": "agent-guard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Agent 执行前的边界层：统一策略文件 + 三态裁决 + 审批队列 + 审计链",
+  "type": "module",
+  "bin": {
+    "guard": "./src/cli.js"
+  },
+  "files": [
+    "src",
+    "dist",
+    "schema",
+    "examples"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test",
+    "build:editor": "node tools/build-editor.mjs",
+    "demo": "node tools/demo.mjs"
+  },
+  "keywords": [
+    "agent",
+    "guardrail",
+    "policy",
+    "audit"
+  ],
+  "license": "MIT"
+}

@@ -1,0 +1,63 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/xyykmkefke/agent-guard/schema/guard.policy.schema.json",
+  "title": "guard.policy",
+  "description": "agent-guard 的策略文件。文本 TOML，进 git、可 diff；这里是与解析器等价的 JSON Schema 形态。",
+  "type": "object",
+  "required": ["version", "defaults", "rule"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": 1 },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verdict"],
+      "properties": {
+        "verdict": { "enum": ["allow", "deny", "ask"], "default": "ask" },
+        "timeout_seconds": { "type": "integer", "minimum": 1, "default": 600 },
+        "root": { "type": "string", "minLength": 1, "default": "~" }
+      }
+    },
+    "rule": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "effect", "verdict"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$" },
+          "effect": { "enum": ["read", "write", "exec", "net", "env", "any"] },
+          "verdict": { "enum": ["allow", "deny", "ask"] },
+          "paths": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "description": "path glob，支持 * ? ** 与 ${PROJECT} / ${HOME} / ~ 前缀"
+          },
+          "commands": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "description": "命令模式：prog + 可选 flags + 可选 args（按归一后的 token 匹配，参数支持 * ?）"
+          },
+          "domains": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "description": "域名白名单，* 匹配单个标签，例如 *.github.com"
+          },
+          "env": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "description": "环境变量键名"
+          },
+          "why": { "type": "string", "description": "写给人看的原因，会出现在裁决理由里" }
+        },
+        "anyOf": [
+          { "required": ["paths"] },
+          { "required": ["commands"] },
+          { "required": ["domains"] },
+          { "required": ["env"] }
+        ]
+      }
+    }
+  }
+}

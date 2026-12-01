@@ -1,0 +1,17 @@
+{
+  "_说明": "把 hooks 段合并进 ~/.claude/settings.json 或项目级 .claude/settings.json；command 路径换成本机实际路径。matcher 覆盖本机常用工具与 MCP。",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Read|Write|Edit|Glob|Grep|WebFetch|WebSearch|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"C:/Users/ASUS/Desktop/git sample/Agent护栏/agent-guard/src/cli.js\" run --harness claude-code --policy \"C:/Users/ASUS/Desktop/git sample/Agent护栏/agent-guard/examples/guard.policy\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
