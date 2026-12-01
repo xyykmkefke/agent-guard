@@ -404,3 +404,16 @@ if (kernelReady) {
     assert.ok(missing.length > 0, '应处于缺文件状态');
   });
 }
+
+test('编辑器提供「下载策略文件」入口，且产物仍零外部请求', () => {
+  const template = fs.readFileSync(path.join(root, 'web', 'editor.template.html'), 'utf8');
+  assert.ok(template.includes('id="btn-download-policy"'), '模板应有下载按钮');
+  assert.ok(template.includes('new Blob('), '下载走 Blob + createObjectURL，file:// 下可用');
+  assert.ok(template.includes("link.download = 'guard.policy'"), '下载文件名固定为 guard.policy，方便直接覆盖 ~/.guard/');
+  if (!fs.existsSync(distPath)) return;
+  const dist = fs.readFileSync(distPath, 'utf8');
+  assert.ok(dist.includes('btn-download-policy') && dist.includes('new Blob('), 'dist 必须内联下载逻辑');
+  for (const marker of ['http://', 'https://', '<script src=']) {
+    assert.ok(!dist.includes(marker), `dist 不应出现外部引用：${marker}`);
+  }
+});

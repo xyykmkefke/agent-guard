@@ -19,7 +19,11 @@
   "scripts": {
     "test": "node --test",
     "build:editor": "node tools/build-editor.mjs",
-    "demo": "node tools/demo.mjs"
+    "demo": "node tools/demo.mjs",
+    "setup": "node tools/setup.mjs",
+    "setup:status": "node tools/setup.mjs --status",
+    "uninstall": "node tools/setup.mjs --uninstall",
+    "guard": "node src/cli.js"
   },
   "keywords": [
     "agent",

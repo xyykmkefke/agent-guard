@@ -317,7 +317,7 @@
       <span class="hint">任务跑之前先把边界点掉：每格三态循环「允许 → 需审批 → 禁止」</span>
     </div>
     <div class="matrix-body">
-      <p class="matrix-lede">行是目录，列是「可读 / 可改」。点完按「应用到策略并模拟」，规则会写进左栏的 <span style="font-family:var(--mono)">guard.policy</span>（同 id 覆盖、新 id 追加），右栏随即重新裁决——边界最终落在文件里，不是存在界面里。</p>
+      <p class="matrix-lede">行是目录，列是「可读 / 可改」。点完按「应用到策略并模拟」，规则会写进左栏的 <span style="font-family:var(--mono)">guard.policy</span>（同 id 覆盖、新 id 追加），右栏随即重新裁决；满意后按左栏的「下载策略文件」，把它覆盖到 <span style="font-family:var(--mono)">~/.guard/guard.policy</span>——边界最终落在文件里，不是存在界面里。</p>
       <table class="matrix-table">
         <thead><tr><th>目录</th><th>可读</th><th>可改</th><th>影响样例</th></tr></thead>
         <tbody id="matrix-body"></tbody>
@@ -339,7 +339,10 @@
   <section class="pane">
     <div class="pane-head">
       <h2>guard.policy</h2>
-      <span class="hint">TOML 子集 · 解析错误定位到行号</span>
+      <div class="actions">
+        <span class="hint">TOML 子集 · 解析错误定位到行号</span>
+        <button id="btn-download-policy">下载策略文件</button>
+      </div>
     </div>
     <textarea id="policy-editor" spellcheck="false" autocomplete="off"></textarea>
     <div id="policy-errors" class="error-list" hidden></div>
@@ -2199,6 +2202,20 @@ function initMatrix() {
   renderMatrix();
 }
 
+// ---------- 下载策略 ----------
+function downloadPolicy() {
+  const blob = new Blob([editorEl.value], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'guard.policy';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  $('matrix-status').textContent = '已下载 guard.policy；覆盖到 ~/.guard/guard.policy 后，钩子读的就是这一份';
+}
+
 // ---------- 主流程 ----------
 function runSimulation() {
   const policyText = editorEl.value;
@@ -2294,6 +2311,7 @@ $('btn-reset').addEventListener('click', () => {
   runSimulation();
 });
 $('btn-apply-jsonl').addEventListener('click', applyJsonl);
+$('btn-download-policy').addEventListener('click', downloadPolicy);
 editorEl.addEventListener('input', () => {
   const parsed = parsePolicyText(editorEl.value);
   renderPolicyErrors(parsed.errors ?? []);
