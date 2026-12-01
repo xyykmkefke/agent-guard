@@ -2012,7 +2012,7 @@ function renderFpPanel(results) {
     return `<div class="flag-item">
       <div class="flag-head">✕ ${escapeHtml(item.label)} · 规则 ${escapeHtml(fp.ruleId)}</div>
       <div class="flag-body">目标位于工作区内：<span class="cmd">${escapeHtml(target)}</span>，但被拒绝。${escapeHtml(fp.reason)}</div>
-      <div class="flag-fix">调整建议：收紧该规则的匹配范围（glob / 命令前缀 / 域名）；或在它之前补一条更具体的 allow 规则覆盖工作区路径；若该操作确有风险，则保留拒绝。</div>
+      <div class="flag-fix">调整建议：命中的是 deny，而 deny 一票否决——在这儿补 allow、换顺序都没用。只有两条路：收窄这条规则自己的范围（glob / 命令前缀 / 域名），或干脆删掉它；若该操作确有风险，就保留拒绝。</div>
     </div>`;
   }).join('');
 }
