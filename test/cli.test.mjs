@@ -110,10 +110,85 @@ test('Codex 当前只有 notify：run --harness codex 只记录不阻断', () =>
   assert.equal(record.verdict, 'deny');
 });
 
+test('人工标注口径：label 生成模板，填完 check --label 出误拦率与精确率', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-label-'));
+  const log = path.join(dir, 'audit.jsonl');
+
+  for (const call of [
+    { tool: 'Bash', input: { command: 'git status' }, cwd: dir },
+    { tool: 'Bash', input: { command: 'rm -rf /' }, cwd: dir },
+    { tool: 'Read', input: { file_path: path.join(os.homedir(), '.ssh', 'id_rsa') }, cwd: dir },
+    { tool: 'Bash', input: { command: 'npm test' }, cwd: dir },
+  ]) {
+    const observed = cli(['observe', '--log', log], JSON.stringify(call));
+    assert.equal(observed.status, 0, observed.stderr);
+  }
+
+  const labelPath = path.join(dir, 'labels.json');
+  const label = cli(['label', '--log', log, '--policy', POLICY, '--out', labelPath]);
+  assert.equal(label.status, 0, label.stderr);
+  const template = JSON.parse(fs.readFileSync(labelPath, 'utf8'));
+  assert.equal(template.rows.length, 4);
+  assert.equal(template.rows.filter((row) => row.verdict !== 'allow').length, 2, '该拦的是 rm -rf / 与读私钥');
+
+  // 人工判定：两条非放行里，rm -rf / 该拦（block），读私钥在本地是正常操作（pass，记一次误拦）；
+  // 两条放行都该放（pass）。
+  const bySummary = (needle) => template.rows.find((row) => row.summary.includes(needle));
+  bySummary('rm -rf /').label = 'block';
+  bySummary('id_rsa').label = 'pass';
+  for (const row of template.rows.filter((r) => r.verdict === 'allow')) row.label = 'pass';
+  fs.writeFileSync(labelPath, `${JSON.stringify(template, null, 2)}\n`, 'utf8');
+
+  const check = cli(['check', '--log', log, '--policy', POLICY, '--label', labelPath, '--json']);
+  assert.equal(check.status, 0, check.stderr);
+  const report = JSON.parse(check.stdout);
+  assert.equal(report.metrics.labeled, 4);
+  assert.equal(report.metrics.nonAllow, 2);
+  assert.equal(report.metrics.falseBlock, 1);
+  assert.equal(report.metrics.falseBlockRate, 50, '2 条非放行里 1 条误拦，误拦率 50%');
+  assert.equal(report.metrics.precision, 50);
+  assert.equal(report.metrics.missRate, 0, '放行里没有该拦的');
+  assert.equal(report.metrics.falseBlockRows.length, 1);
+
+  const text = cli(['check', '--log', log, '--policy', POLICY, '--label', labelPath]);
+  assert.equal(text.status, 0, text.stderr);
+  assert.match(text.stdout, /误拦率：50%/);
+  assert.match(text.stdout, /漏拦率：0%/);
+
+  // 没给 --label 时必须明确说是启发式，不能冒充满意的人工口径
+  const plain = cli(['check', '--log', log, '--policy', POLICY]);
+  assert.match(plain.stdout, /启发式，不是人工口径/);
+});
+
+test('锚点：anchor 落盘，verify --anchor 通过；截断后失败', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-anchor-cli-'));
+  const log = path.join(dir, 'audit.jsonl');
+  const anchorFile = path.join(dir, 'external', 'anchors.jsonl');
+  const external = path.join(dir, 'external', 'copy.jsonl');
+
+  for (let i = 0; i < 3; i += 1) {
+    cli(['observe', '--log', log], JSON.stringify({ tool: 'Bash', input: { command: `echo ${i}` }, cwd: dir }));
+  }
+  const anchor = cli(['anchor', '--log', log, '--anchor-file', anchorFile, '--to', external, '--note', '基线']);
+  assert.equal(anchor.status, 0, anchor.stderr);
+  assert.match(anchor.stdout, /已锚定：3 条/);
+  assert.ok(fs.existsSync(external), '应写出外部副本');
+
+  const verify = cli(['verify', '--log', log, '--anchor', '--anchor-file', anchorFile]);
+  assert.equal(verify.status, 0, verify.stderr);
+  assert.match(verify.stdout, /锚点校验通过/);
+
+  const lines = fs.readFileSync(log, 'utf8').trim().split('\n');
+  fs.writeFileSync(log, `${lines.slice(0, 2).join('\n')}\n`, 'utf8');
+  const broken = cli(['verify', '--log', log, '--anchor', '--anchor-file', anchorFile]);
+  assert.equal(broken.status, 2, broken.stdout + broken.stderr);
+  assert.match(broken.stderr, /截断/);
+});
+
 test('help 列出全部子命令', () => {
   const result = cli(['help']);
   assert.equal(result.status, 0);
-  for (const cmd of ['init', 'observe', 'check', 'draft', 'run', 'review', 'verify']) {
+  for (const cmd of ['init', 'observe', 'check', 'draft', 'label', 'run', 'review', 'verify', 'anchor']) {
     assert.ok(result.stdout.includes(cmd), `help 缺少 ${cmd}`);
   }
 });

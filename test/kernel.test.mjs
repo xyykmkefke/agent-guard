@@ -42,6 +42,38 @@ test('G1：同义命令的裁决也一致（都被 danger-exec 拦）', () => {
   }
 });
 
+test('包装器被剥掉：sudo / env / xargs / timeout 之后仍是同一条 rm', () => {
+  const forms = [
+    'sudo rm -rf /tmp/x',
+    'sudo -u root rm -rf /tmp/x',
+    'doas rm -rf /tmp/x',
+    'env FOO=1 rm -rf /tmp/x',
+    'env -i PATH=/usr/bin rm -rf /tmp/x',
+    'nohup rm -rf /tmp/x &',
+    'time rm -rf /tmp/x',
+    'command rm -rf /tmp/x',
+    'exec rm -rf /tmp/x',
+    'timeout 30 rm -rf /tmp/x',
+    'timeout -s KILL 30 rm -rf /tmp/x',
+    'nice -n 10 rm -rf /tmp/x',
+    'sudo sh -c "rm -rf /tmp/x"',
+    'sudo env LANG=C bash -c "rm -f -r /tmp/x"',
+  ];
+  for (const form of forms) {
+    const segments = normalizeCommand(form).segments;
+    assert.equal(segments[0].canonical, 'rm -f -r /tmp/x', `${form} → ${segments[0].canonical}`);
+    const verdict = run('Bash', { command: form }).verdict;
+    assert.equal(verdict.verdict, 'deny', `${form} 应被 danger-exec 拦`);
+    assert.equal(verdict.ruleId, 'danger-exec', form);
+  }
+});
+
+test('包装器不改变只读命令的放行', () => {
+  for (const form of ['sudo ls -la', 'env LANG=C git status', 'command git diff --stat', 'timeout 30 git log --oneline']) {
+    assert.equal(run('Bash', { command: form }).verdict.verdict, 'allow', form);
+  }
+});
+
 test('路径 glob：** 跨层、* 单层、Windows 大小写不敏感', () => {
   assert.equal(matchPath('C:/Users/ASUS/Desktop/git sample/**', 'C:/Users/ASUS/Desktop/git sample/a/b/c.txt'), true);
   assert.equal(matchPath('C:/Users/ASUS/*/a.txt', 'C:/Users/ASUS/x/y/a.txt'), false);

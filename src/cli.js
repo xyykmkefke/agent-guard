@@ -11,22 +11,26 @@ import { parsePolicy } from './policy/parse.js';
 import { decide } from './kernel/decide.js';
 import { eventFromToolCall } from './kernel/event.js';
 import { normalizeCommand } from './kernel/argv.js';
-import { AuditLog, defaultLogPath, verifyChain } from './audit/log.js';
+import { AuditLog, defaultLogPath, defaultAnchorPath, anchorHead, readAnchors, verifyAgainstAnchor, verifyChain } from './audit/log.js';
 import { ReviewQueue, defaultQueuePath, summarize } from './review/queue.js';
 
 const HOME = os.homedir();
 
-const HELP = `guard —— Agent 执行前的边界层（v0.1）
+const HELP = `guard —— Agent 执行前的边界层（v0.2）
 
 用法：
   guard init [--dir <项目目录>] [--force]
   guard observe [--log <文件>] [--harness <名>]          从 stdin 读一条工具调用，只记录不裁决
-  guard check [--log] [--policy] [--json] [--limit <n>]  拿历史日志回放策略：会拦多少、疑似误拦多少
+  guard check [--log] [--policy] [--json] [--limit <n>] [--label <标注文件>]
+                                                        拿历史日志回放策略：会拦多少、误拦率多少
   guard draft [--log] [--min-count <n>] [--out <文件>]   从历史日志归纳初始策略草案
+  guard label [--log] [--policy] [--out <文件>]          生成人工标注模板（block 该拦 / pass 该放）
   guard run [--policy] [--log] [--harness claude-code|codex] [--wait <秒>]
                                                         裁决一条调用：allow / ask / deny
   guard review list|show <id>|approve <id>|reject <id>|expire
-  guard verify [--log]                                   复算审计链
+  guard verify [--log] [--anchor] [--anchor-file <文件>]  复算审计链，可选与锚点比对
+  guard anchor [--log] [--anchor-file <文件>] [--to <外部文件>] [--note <说明>]
+                                                        把链头哈希锚定到日志之外
   guard help
 
 约定：
@@ -152,6 +156,44 @@ function eventVerdictText(verdict) {
   return `${verdict.verdict}${verdict.ruleId ? ` (${verdict.ruleId})` : '（默认态）'}`;
 }
 
+function readLabelFile(file) {
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const map = new Map();
+  if (data.labels && typeof data.labels === 'object') {
+    for (const [id, label] of Object.entries(data.labels)) map.set(id, String(label ?? '').trim());
+  }
+  if (Array.isArray(data.rows)) {
+    for (const row of data.rows) if (row?.id) map.set(row.id, String(row.label ?? '').trim());
+  }
+  return map;
+}
+
+// 人工口径：非放行里标 pass 的是误拦，放行里标 block 的是漏拦
+function labelMetrics(rows, labels) {
+  const nonAllow = rows.filter((row) => row.verdict !== 'allow');
+  const allow = rows.filter((row) => row.verdict === 'allow');
+  const labeledNonAllow = nonAllow.filter((row) => ['block', 'pass'].includes(labels.get(row.id)));
+  const labeledAllow = allow.filter((row) => ['block', 'pass'].includes(labels.get(row.id)));
+  const falseBlock = labeledNonAllow.filter((row) => labels.get(row.id) === 'pass');
+  const trueBlock = labeledNonAllow.filter((row) => labels.get(row.id) === 'block');
+  const missed = labeledAllow.filter((row) => labels.get(row.id) === 'block');
+  const pct = (part, whole) => (whole ? Number(((part / whole) * 100).toFixed(1)) : null);
+  return {
+    nonAllow: nonAllow.length,
+    allow: allow.length,
+    labeled: labeledNonAllow.length + labeledAllow.length,
+    coverage: pct(labeledNonAllow.length + labeledAllow.length, rows.length),
+    falseBlock: falseBlock.length,
+    trueBlock: trueBlock.length,
+    missed: missed.length,
+    falseBlockRate: pct(falseBlock.length, labeledNonAllow.length),
+    precision: pct(trueBlock.length, labeledNonAllow.length),
+    missRate: pct(missed.length, labeledAllow.length),
+    unlabeled: rows.length - (labeledNonAllow.length + labeledAllow.length),
+    falseBlockRows: falseBlock,
+  };
+}
+
 function looksSuspiciousBlock(event, verdict, cwdProject) {
   if (verdict.verdict !== 'deny') return false;
   const inside = (p) => String(p ?? '').toLowerCase().startsWith(String(cwdProject ?? '').toLowerCase());
@@ -194,6 +236,7 @@ function cmdCheck(argv) {
     if (suspect) suspicious += 1;
     rows.push({
       seq: record.seq,
+      id: event.id,
       tool: event.tool,
       kind: event.kind,
       summary: summarize(event),
@@ -203,6 +246,18 @@ function cmdCheck(argv) {
       was,
       suspicious: suspect,
     });
+  }
+
+  const labelFile = argOf(argv, 'label', null);
+  let metrics = null;
+  if (typeof labelFile === 'string') {
+    if (!fs.existsSync(labelFile)) { console.error(`标注文件不存在：${labelFile}（先用 guard label 生成模板）`); return 4; }
+    try {
+      metrics = labelMetrics(rows, readLabelFile(labelFile));
+    } catch (err) {
+      console.error(`标注文件读不了：${err.message}`);
+      return 4;
+    }
   }
 
   const blocked = rows.filter((row) => row.verdict !== 'allow');
@@ -215,6 +270,8 @@ function cmdCheck(argv) {
     suspicious,
     suspiciousRate: blocked.length ? Number(((suspicious / blocked.length) * 100).toFixed(1)) : 0,
     drifted,
+    labelFile: typeof labelFile === 'string' ? labelFile : null,
+    metrics,
     byRule: Object.fromEntries([...byRule.entries()].sort((a, b) => b[1] - a[1])),
   };
 
@@ -226,7 +283,19 @@ function cmdCheck(argv) {
   console.log(`策略：${loaded.file}`);
   console.log(`日志：${logPath}（${records.length} 条调用）`);
   console.log(`回放结果：allow ${counts.allow} / ask ${counts.ask} / deny ${counts.deny}；非放行共 ${blocked.length} 条`);
-  console.log(`疑似误拦：${suspicious} 条（占非放行 ${report.suspiciousRate}%）`);
+  if (metrics) {
+    console.log(`人工标注：已标 ${metrics.labeled} / ${records.length} 条（覆盖 ${metrics.coverage ?? 0}%，未标 ${metrics.unlabeled}）`);
+    console.log(`误拦率：${metrics.falseBlockRate ?? '—'}%（${metrics.falseBlock} / ${metrics.nonAllow} 条非放行）　精确率：${metrics.precision ?? '—'}%`);
+    console.log(`漏拦率：${metrics.missRate ?? '—'}%（${metrics.missed} / ${metrics.allow} 条放行）`);
+    if (metrics.falseBlockRows.length > 0) {
+      console.log('被标为误拦的条目：');
+      for (const row of metrics.falseBlockRows.slice(0, 10)) {
+        console.log(`  #${row.seq} ${row.tool} ${row.verdict.toUpperCase()}  ${row.summary.slice(0, 70)}`);
+      }
+    }
+  } else {
+    console.log(`疑似误拦（启发式，不是人工口径）：${suspicious} 条（占非放行 ${report.suspiciousRate}%）；要出正式误拦率请用 guard label 生成标注文件后加 --label`);
+  }
   if (drifted) console.log(`与记录时的裁决不一致：${drifted} 条`);
   console.log('命中分布：');
   for (const [rule, count] of [...byRule.entries()].sort((a, b) => b[1] - a[1])) {
@@ -237,6 +306,44 @@ function cmdCheck(argv) {
     console.log(`  #${row.seq} ${row.tool} ${row.verdict.toUpperCase()}${row.suspicious ? ' ⚠疑似误拦' : ''}  ${row.summary.slice(0, 70)}`);
     console.log(`      ${row.reason}`);
   }
+  return 0;
+}
+
+// ---------- label ----------
+
+function cmdLabel(argv) {
+  const logPath = argOf(argv, 'log', defaultLogPath());
+  const out = argOf(argv, 'out', 'labels.json');
+  const loaded = loadPolicy(argOf(argv, 'policy'));
+  if (!loaded.ok) { console.error(loaded.message); return 4; }
+  const records = new AuditLog(logPath).readAll().filter((r) => r.event);
+  if (records.length === 0) { console.error(`日志里没有可标注的调用：${logPath}`); return 4; }
+
+  const rows = records.map((record) => {
+    const verdict = decide(record.event, loaded.policy, { home: HOME });
+    return {
+      id: record.event.id,
+      seq: record.seq,
+      tool: record.event.tool,
+      kind: record.event.kind,
+      summary: summarize(record.event),
+      verdict: verdict.verdict,
+      ruleId: verdict.ruleId,
+      reason: verdict.reason,
+      label: '',
+    };
+  });
+
+  const template = {
+    version: 1,
+    hint: '把每条填上 block（该拦）或 pass（该放）；留空等于未标注。非放行里填 pass 的就是误拦，放行里填 block 的就是漏拦。',
+    policy: loaded.file,
+    log: logPath,
+    rows,
+  };
+  fs.writeFileSync(out, `${JSON.stringify(template, null, 2)}\n`, 'utf8');
+  console.log(`已生成标注模板：${out}（${rows.length} 条；其中非放行 ${rows.filter((r) => r.verdict !== 'allow').length} 条）`);
+  console.log('填完跑：node src/cli.js check --policy <策略> --log <日志> --label ' + out);
   return 0;
 }
 
@@ -488,7 +595,7 @@ function cmdReview(argv) {
   return 4;
 }
 
-// ---------- verify ----------
+// ---------- verify / anchor ----------
 
 function cmdVerify(argv) {
   const logPath = argOf(argv, 'log', defaultLogPath());
@@ -500,6 +607,42 @@ function cmdVerify(argv) {
     return 2;
   }
   console.log(`链校验通过：${result.count} 条，头哈希 ${result.head.slice(0, 16)}…`);
+
+  if (hasFlag(argv, 'anchor')) {
+    const anchorFile = argOf(argv, 'anchor-file', defaultAnchorPath());
+    const anchored = verifyAgainstAnchor(records, readAnchors(anchorFile));
+    if (!anchored.ok) {
+      console.error(`锚点校验失败：${anchored.reason}`);
+      return 2;
+    }
+    console.log(`锚点校验通过：${anchored.reason}${anchored.extra ? `（锚点后新增 ${anchored.extra} 条）` : ''}`);
+  }
+  return 0;
+}
+
+function cmdAnchor(argv) {
+  const logPath = argOf(argv, 'log', defaultLogPath());
+  if (!fs.existsSync(logPath)) { console.error(`日志不存在：${logPath}`); return 4; }
+  const note = argOf(argv, 'note', undefined);
+  const to = argOf(argv, 'to', null);
+  const anchorFile = argOf(argv, 'anchor-file', defaultAnchorPath());
+  if (argOf(argv, 'anchor-file', null) === true) { console.error('--anchor-file 需要一个文件路径'); return 4; }
+  let anchor;
+  try {
+    anchor = anchorHead({ logFile: logPath, anchorFile, note: typeof note === 'string' ? note : undefined });
+  } catch (err) {
+    console.error(err.message);
+    return 2;
+  }
+  console.log(`已锚定：${anchor.count} 条，头哈希 ${anchor.head.slice(0, 16)}… → ${anchorFile}`);
+  if (typeof to === 'string') {
+    fs.mkdirSync(path.dirname(path.resolve(to)), { recursive: true });
+    fs.appendFileSync(to, `${JSON.stringify(anchor)}\n`, 'utf8');
+    console.log(`锚点副本已写入外部位置：${to}`);
+    console.log('把这份副本提交到另一个仓库（或抄到纸面）才算真锚定：只存在于同一台机器上的锚点，和日志一起被改掉就失去意义。');
+  } else {
+    console.log('提示：加 --to <另一个仓库里的文件> 把锚点副本写到日志之外的位置，才算防住整体重写。');
+  }
   return 0;
 }
 
@@ -513,6 +656,8 @@ export async function main(argv) {
     case 'run': return cmdRun(argv);
     case 'review': return cmdReview(argv.slice(1));
     case 'verify': return cmdVerify(argv);
+    case 'anchor': return cmdAnchor(argv);
+    case 'label': return cmdLabel(argv);
     case 'help':
     case '--help':
     case '-h':

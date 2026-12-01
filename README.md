@@ -15,7 +15,7 @@
 
 ## 2. 状态
 
-**进行中 · v0.1 端到端可跑**（2026-12-01）。阶段、阻塞项与下一步见 `STATUS.md`；G0 钩子能力核查见 `docs/G0-钩子能力.md`；裁决内核与命令归一见 `docs/G1-裁决内核.md`；策略写法见 `docs/策略文件说明.md`。
+**进行中 · v0.2 端到端可跑，三条短板已补**（2026-12-01）：审计链外部锚点（`anchor` / `verify --anchor`）、命令归一剥包装器（`sudo` / `env` / `xargs` 等）、审计追加加进程锁；误拦率改为人工标注口径（`label` / `check --label`）。阶段、阻塞项与下一步见 `STATUS.md`；G0 钩子能力核查见 `docs/G0-钩子能力.md`；裁决内核与命令归一见 `docs/G1-裁决内核.md`；策略写法见 `docs/策略文件说明.md`。
 
 ## 3. 依赖与运行环境
 
@@ -26,20 +26,24 @@
 ## 4. 运行方式
 
 ```bash
-npm test                 # 59 项：内核 / 解析器 / 审计链 / 审批队列 / 适配器 / 编辑器 / CLI 端到端
+npm test                 # 69 项：内核 / 解析器 / 审计链（含锚点与并发）/ 审批队列 / 适配器 / 编辑器 / CLI 端到端
 npm run demo             # 观察 → 回放 → 审计链复算 → 同义命令一致，全程不写主目录
 npm run build:editor     # 把内核内联进 dist/guard-editor.html（单文件）
 
 node src/cli.js init --dir .                       # 写一份 guard.policy 草案
 node src/cli.js observe --harness claude-code < evt.json   # 只记录，不裁决
-node src/cli.js check --policy guard.policy        # 回放历史：会拦多少、疑似误拦多少
+node src/cli.js check --policy guard.policy        # 回放历史：会拦多少、疑似误拦多少（启发式）
 node src/cli.js draft --out draft.policy           # 从历史归纳初始白名单
 node src/cli.js run --harness claude-code --policy guard.policy < evt.json   # 真拦截
 node src/cli.js run --policy guard.policy --wait 120 < evt.json              # 挂起等审批
 node src/cli.js review list                        # 待批条目
 node src/cli.js review approve rv_1a2b3c4d        # 一次性放行（入审计链）
 node src/cli.js review expire                      # 超时条目降级 deny
+node src/cli.js label --out labels.json            # 生成人工标注模板（block 该拦 / pass 该放）
+node src/cli.js check --policy guard.policy --label labels.json   # 人工口径的误拦率 / 精确率 / 漏拦率
 node src/cli.js verify                             # 复算审计链
+node src/cli.js anchor --to ../guard-anchors/anchors.jsonl      # 把链头哈希锚定到日志之外
+node src/cli.js verify --anchor                    # 链 + 锚点一起校验
 ```
 
 退出码：`0` allow / `2` deny（Claude Code 的阻断码）/ `3` ask / `4` 配置或输入错误。
@@ -96,12 +100,16 @@ npm run build:editor     # 生成 dist/guard-editor.html（已入库）
 
 ## 6. 已知边界
 
-- **审计链没有外部锚点时可被整体重写**：链式 hash 只能发现局部篡改；要防整体重写，需把 `verify` 输出的头哈希定期存到别处（另一个仓库、纸质记录、时间戳服务）。
-- **命令归一不解包装器**：`sudo rm -rf /`、`xargs rm`、`env FOO=1 rm …` 会落到默认态而不是 deny（默认 `ask` 兜住，但这是漏拦）。
+- **锚点要靠外部位置才有意义**：`guard anchor` 已能把链头哈希写到日志之外，但默认的 `~/.guard/anchors.jsonl` 与日志同机，攻击者能同时改掉两者；要把 `--to` 的目标提交到**另一个**仓库（或纸面/时间戳服务）才算真锚定。
+- **包装器剥离只认固定名单**：`sudo` / `doas` / `env` / `nohup` / `time` / `command` / `exec` / `xargs` / `timeout` / `nice` 等已剥，名单外的自建包装脚本（`./wrap.sh rm -rf /`）或 `find -delete` 这类「别的程序替你删」仍会漏。
 - **不做变量展开**：`rm -rf $HOME`、`$(...)`、反引号按字面处理。
 - **Codex 侧暂无执行前阻断**：见 §4.2，这是 G0 核查后的止损降级，不是配置问题。
 - **MCP 工具只记录不裁决**：`kind = other` 走默认态；要按 server 粒度管，需要额外规则面（v0.2）。
+- **并发锁是进程级的**：同一台机器多进程追加安全（已测 8 进程 × 5 条不丢），跨机器共享一个日志文件仍不安全。
+- **误拦率要人工标注才算数**：`check` 默认给的是启发式疑似误拦；正式误拦率靠 `label` 填 `block` / `pass` 后算，标注本身没有自动来源。
 
 ## 7. 日期
 
 创建 2026-12-01，最后更新 2026-12-01。
+
+

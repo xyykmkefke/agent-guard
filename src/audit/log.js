@@ -68,6 +68,81 @@ export function verifyChain(records) {
   return { ok: true, count: records.length, head: prev };
 }
 
+export function defaultAnchorPath() {
+  return path.join(os.homedir(), '.guard', 'anchors.jsonl');
+}
+
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+// 追加是「读全量 → 算上一条 → 写一行」，没有锁的话并发 hook 会丢记录。
+// 用 O_EXCL 建锁文件，超过 10 秒的锁视为进程崩溃遗留，直接抢。
+export function withFileLock(file, fn, options = {}) {
+  const lock = `${file}.lock`;
+  const deadline = Date.now() + (options.timeoutMs ?? 15000);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  for (;;) {
+    try {
+      const fd = fs.openSync(lock, 'wx');
+      fs.closeSync(fd);
+      break;
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+      try {
+        const stat = fs.statSync(lock);
+        if (Date.now() - stat.mtimeMs > 10000) { fs.unlinkSync(lock); continue; }
+      } catch { /* 锁刚被释放，重试即可 */ }
+      if (Date.now() > deadline) throw new Error(`等待审计日志锁超时：${lock}`);
+      sleepSync(20);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    try { fs.unlinkSync(lock); } catch { /* 已被清理 */ }
+  }
+}
+
+// 把链头哈希写到日志之外的地方：整体重写时日志内部自洽，但和锚点对不上。
+export function anchorHead({ logFile, anchorFile = defaultAnchorPath(), note } = {}) {
+  const records = new AuditLog(logFile).readAll();
+  const chain = verifyChain(records);
+  if (!chain.ok) throw new Error(`当前日志链已损坏，拒绝锚定：${chain.reason}`);
+  const anchor = {
+    ts: new Date().toISOString(),
+    log: path.resolve(logFile),
+    count: records.length,
+    head: records.length ? records[records.length - 1].hash : GENESIS,
+  };
+  if (note) anchor.note = note;
+  fs.mkdirSync(path.dirname(anchorFile), { recursive: true });
+  fs.appendFileSync(anchorFile, `${JSON.stringify(anchor)}\n`, 'utf8');
+  return anchor;
+}
+
+export function readAnchors(anchorFile = defaultAnchorPath()) {
+  if (!fs.existsSync(anchorFile)) return [];
+  return fs.readFileSync(anchorFile, 'utf8').split('\n')
+    .map((line) => line.trim()).filter(Boolean)
+    .map((line) => { try { return JSON.parse(line); } catch { return null; } })
+    .filter(Boolean);
+}
+
+// 校验「当前日志」与「最后一次锚点」是否对得上：截断、整体重写都会露馅。
+export function verifyAgainstAnchor(records, anchors) {
+  const anchor = anchors[anchors.length - 1];
+  if (!anchor) return { ok: false, reason: '没有锚点记录（先跑 guard anchor）' };
+  if (records.length < anchor.count) {
+    return { ok: false, reason: `日志只有 ${records.length} 条，少于锚点时的 ${anchor.count} 条（历史被截断）`, anchor };
+  }
+  const record = records[anchor.count - 1];
+  if (!record || record.hash !== anchor.head) {
+    return { ok: false, reason: `第 ${anchor.count} 条的 hash 与锚点 ${anchor.head.slice(0, 16)}… 不符（锚点之前的历史被重写）`, anchor };
+  }
+  return { ok: true, reason: `锚点吻合：${anchor.count} 条，${anchor.ts}`, anchor, extra: records.length - anchor.count };
+}
+
 export class AuditLog {
   constructor(file = defaultLogPath()) {
     this.file = file;
@@ -92,23 +167,25 @@ export class AuditLog {
 
   append(event, verdict, meta = {}) {
     fs.mkdirSync(this.dir, { recursive: true });
-    const records = this.readAll();
-    const last = records[records.length - 1];
-    const record = {
-      seq: records.length + 1,
-      ts: new Date().toISOString(),
-      prev_hash: last?.hash ?? GENESIS,
-      event: compactEvent(event),
-      verdict: meta.raw ? verdict : compactVerdict(verdict),
-      decision: {
-        mode: meta.mode ?? 'enforce',
-      },
-    };
-    if (meta.approvedBy) record.decision.approved_by = meta.approvedBy;
-    if (meta.note) record.decision.note = meta.note;
-    record.hash = hashRecord(record);
-    fs.appendFileSync(this.file, `${JSON.stringify(record)}\n`, 'utf8');
-    return record;
+    return withFileLock(this.file, () => {
+      const records = this.readAll();
+      const last = records[records.length - 1];
+      const record = {
+        seq: records.length + 1,
+        ts: new Date().toISOString(),
+        prev_hash: last?.hash ?? GENESIS,
+        event: compactEvent(event),
+        verdict: meta.raw ? verdict : compactVerdict(verdict),
+        decision: {
+          mode: meta.mode ?? 'enforce',
+        },
+      };
+      if (meta.approvedBy) record.decision.approved_by = meta.approvedBy;
+      if (meta.note) record.decision.note = meta.note;
+      record.hash = hashRecord(record);
+      fs.appendFileSync(this.file, `${JSON.stringify(record)}\n`, 'utf8');
+      return record;
+    });
   }
 
   verify() {

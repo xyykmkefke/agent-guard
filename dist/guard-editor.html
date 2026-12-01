@@ -753,6 +753,25 @@ const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'pwsh', 'powershell'
 
 const SHELL_EXEC_FLAGS = new Set(['-c', '/c', '-command', '-cmd', '/k']);
 
+// 包装器：真实命令藏在它们后面。不剥掉，`sudo rm -rf /` 就落不到 rm 的规则上（漏拦）。
+const WRAPPERS = new Set([
+  'sudo', 'doas', 'env', 'nohup', 'time', 'command', 'exec',
+  'xargs', 'timeout', 'nice', 'ionice', 'stdbuf', 'setsid',
+]);
+
+// 这些包装器的选项会「吃掉」后面一个 token（如 sudo -u root、xargs -I {}、timeout -s KILL）
+const WRAPPER_VALUE_FLAGS = new Map([
+  ['sudo', ['-u', '-g', '-p', '-h', '-r', '-t', '-C', '-T', '-U', '-D', '-R']],
+  ['doas', ['-u']],
+  ['xargs', ['-I', '-n', '-P', '-d', '-L', '-s', '-E', '-a', '-i']],
+  ['timeout', ['-s', '-k']],
+  ['nice', ['-n']],
+  ['ionice', ['-c', '-n', '-p']],
+  ['time', ['-f', '-o']],
+  ['stdbuf', ['-i', '-o', '-e']],
+  ['exec', ['-a']],
+]);
+
 const FLAG_ALIASES = {
   rm: { '--recursive': '-r', '-R': '-r', '--force': '-f', '--verbose': '-v', '--interactive': '-i' },
   cp: { '--recursive': '-r', '-R': '-r', '--force': '-f', '--verbose': '-v' },
@@ -784,6 +803,10 @@ function splitCommandSegments(text) {
     if (ch === '"' || ch === "'") { quote = ch; buf += ch; continue; }
     if (ch === '&' && src[i + 1] === '&') { parts.push(buf); buf = ''; i += 1; continue; }
     if (ch === '|' && src[i + 1] === '|') { parts.push(buf); buf = ''; i += 1; continue; }
+    if (ch === '&' && src[i + 1] !== '&' && src[i + 1] !== '>' && src[i - 1] !== '>') {
+      // 单个 & 是后台分隔符；2>&1 这类重定向里的 & 不算
+      parts.push(buf); buf = ''; continue;
+    }
     if (ch === '|' || ch === ';' || ch === '\n') { parts.push(buf); buf = ''; continue; }
     if (ch === '\r') continue;
     buf += ch;
@@ -871,6 +894,57 @@ function collectPaths(tokens) {
   return paths;
 }
 
+function takesValue(tok, valueFlags) {
+  return valueFlags.some((flag) => tok === flag || (tok.startsWith(flag) && tok.length > flag.length));
+}
+
+function isValueAttached(tok, valueFlags) {
+  return valueFlags.some((flag) => tok.startsWith(flag) && tok.length > flag.length);
+}
+
+// 剥包装器：返回剩下的「真命令」tokens 与被剥掉的层数。只剥一层一层的壳，不改参数。
+function stripWrappers(tokens, notes = []) {
+  let current = tokens.slice();
+  let peeled = 0;
+  while (current.length > 1 && peeled < 6) {
+    const prog = baseName(current[0]);
+    if (!WRAPPERS.has(prog)) break;
+    const valueFlags = WRAPPER_VALUE_FLAGS.get(prog) ?? [];
+    let i = 1;
+
+    if (prog === 'env') {
+      while (i < current.length) {
+        const tok = current[i];
+        if (tok === '--') { i += 1; break; }
+        if (tok === '-i' || tok === '--ignore-environment' || tok === '-0' || tok === '--null') { i += 1; continue; }
+        if (tok === '-u' || tok === '--unset') { i += 2; continue; }
+        if (tok.startsWith('-')) { i += 1; continue; }
+        if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tok)) { i += 1; continue; }
+        break;
+      }
+    } else {
+      while (i < current.length) {
+        const tok = current[i];
+        if (tok === '--') { i += 1; break; }
+        if (!tok.startsWith('-')) break;
+        if (takesValue(tok, valueFlags)) { i += isValueAttached(tok, valueFlags) ? 1 : 2; continue; }
+        i += 1;
+      }
+    }
+
+    let rest = current.slice(i);
+    // timeout 的第一个非选项参数是时长，不是命令
+    if (prog === 'timeout' && rest.length > 0 && /^(\d+(\.\d+)?[smhd]?|infinity)$/i.test(rest[0])) {
+      rest = rest.slice(1);
+    }
+    if (rest.length === 0) break; // 只有包装器、没有真命令（如裸 sudo / xargs -r）
+    notes.push(`解包包装器 ${prog}`);
+    current = rest;
+    peeled += 1;
+  }
+  return { tokens: current, peeled };
+}
+
 function normalizeSegmentTokens(tokens) {
   const prog = baseName(tokens[0]);
   const rawFlags = [];
@@ -893,18 +967,26 @@ function normalizeCommand(text) {
   const walk = (source, depth) => {
     if (depth > 6) { notes.push('嵌套过深，已停止递归解包'); return; }
     for (const part of splitCommandSegments(source)) {
-      const tokens = tokenize(part);
-      if (tokens.length === 0) continue;
-      const prog = baseName(tokens[0]);
-      if (SHELLS.has(prog)) {
-        const idx = tokens.findIndex((token, i) => i > 0 && SHELL_EXEC_FLAGS.has(token.toLowerCase()));
-        if (idx > 0 && tokens.length > idx + 1) {
-          notes.push(`解包 ${prog} ${tokens[idx]} 内联脚本`);
-          walk(tokens.slice(idx + 1).join(' '), depth + 1);
-          continue;
+      let tokens = tokenize(part);
+      // 剥壳与剥包装器交替进行：sudo sh -c "…" 这种要先剥 sudo 才认得出 sh
+      for (let guard = 0; guard < 5 && tokens.length > 0; guard += 1) {
+        const prog = baseName(tokens[0]);
+        if (SHELLS.has(prog)) {
+          const idx = tokens.findIndex((token, i) => i > 0 && SHELL_EXEC_FLAGS.has(token.toLowerCase()));
+          if (idx > 0 && tokens.length > idx + 1) {
+            const inner = tokens.slice(idx + 1).join(' ');
+            notes.push(`解包 ${prog} ${tokens[idx]} 内联脚本`);
+            tokens = [];
+            walk(inner, depth + 1);
+            break;
+          }
+          break;
         }
+        const stripped = stripWrappers(tokens, notes);
+        if (stripped.peeled === 0) break;
+        tokens = stripped.tokens;
       }
-      segments.push(normalizeSegmentTokens(tokens));
+      if (tokens.length > 0) segments.push(normalizeSegmentTokens(tokens));
     }
   };
   walk(text, 0);
@@ -914,6 +996,7 @@ function normalizeCommand(text) {
   }
   return { segments, paths, notes };
 }
+
 
 function normalizeSingleCommand(text) {
   const result = normalizeCommand(text);
