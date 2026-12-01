@@ -16,7 +16,7 @@ import { ReviewQueue, defaultQueuePath, summarize } from './review/queue.js';
 
 const HOME = os.homedir();
 
-const HELP = `guard —— Agent 执行前的边界层（v0.2）
+const HELP = `guard —— Agent 执行前的边界层（v0.3）
 
 用法：
   guard init [--dir <项目目录>] [--force]

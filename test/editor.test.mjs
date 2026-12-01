@@ -101,6 +101,23 @@ test('模板自身不含外部引用 / fetch 调用 / 外链样式脚本', () =>
   assertClean(readTemplate(), '模板');
 });
 
+test('目录权限矩阵面板：表格骨架、三态循环控件、写入按钮齐全', () => {
+  const text = readTemplate();
+  assert.ok(text.includes('id="matrix-pane"') || text.includes('class="pane matrix-pane"'), '模板缺少矩阵面板容器');
+  assert.ok(text.includes('id="matrix-body"'), '矩阵缺少表格体 #matrix-body');
+  assert.ok(text.includes('id="btn-matrix-apply"'), '矩阵缺少「应用到策略并模拟」按钮');
+  assert.ok(text.includes('id="btn-matrix-revert"'), '矩阵缺少撤销按钮');
+  assert.ok(text.includes('id="btn-matrix-reload"'), '矩阵缺少从策略重读按钮');
+  assert.ok(text.includes('id="matrix-snippet"'), '矩阵缺少规则预览区');
+  for (const state of ['allow', 'ask', 'deny']) {
+    assert.ok(text.includes(`data-state="${state}"`), `模板缺少状态 ${state} 的样式挂钩`);
+  }
+  assert.ok(text.includes('class="matrix-cell'), '矩阵单元格应由 button.matrix-cell 渲染');
+  assert.ok(text.includes('Matrix.impactCounts(impactEvents()'), '影响统计必须先经 buildEvent 把样例转成事件，否则内置样例永远统计为 0');
+  assert.ok(text.includes('function impactEvents()'), '模板缺少 impactEvents 辅助函数');
+  assert.ok(text.includes('<!--__KERNEL__-->'), '占位符不应被改动');
+});
+
 test('dist 若已存在，产物不含外部引用 / fetch 调用 / 外链样式脚本', () => {
   if (!fs.existsSync(distPath)) return;
   assertClean(fs.readFileSync(distPath, 'utf8'), 'dist 产物');
@@ -146,6 +163,10 @@ if (kernelReady) {
     assert.ok(kernel, 'globalThis.GuardKernel 未挂载');
     for (const name of ['parsePolicy', 'matchPath', 'normalizeCommand', 'eventFromToolCall', 'decide']) {
       assert.equal(typeof kernel[name], 'function', `GuardKernel.${name} 不是函数`);
+    }
+    assert.ok(sandbox.GuardMatrix, 'globalThis.GuardMatrix 未挂载');
+    for (const name of ['MATRIX_ROWS', 'readStates', 'changedCells', 'blocksFor', 'mergeRules', 'impactCounts']) {
+      assert.ok(sandbox.GuardMatrix[name] !== undefined, `GuardMatrix.${name} 未导出`);
     }
   });
 
@@ -217,6 +238,135 @@ if (kernelReady) {
       assert.ok(d.reason && d.reason.length > 0, `reason 为空：${sample[0]}`);
     }
     assert.ok(byVerdict.deny > 0 && byVerdict.allow > 0 && byVerdict.ask > 0, '补充样例三态不齐');
+  });
+
+  test('矩阵行清单：覆盖项目根/凭据/.env/兜底，且兜底行排在最后（统计取第一个命中行）', async () => {
+    const Matrix = await import(pathToFileURL(path.join(root, 'web', 'matrix.js')).href);
+    const ids = Matrix.MATRIX_ROWS.map((row) => row.id);
+    for (const id of ['project', 'dotenv', 'ssh', 'cloud', 'desktop', 'downloads', 'temp', 'other']) {
+      assert.ok(ids.includes(id), `矩阵缺少目录行：${id}`);
+    }
+    assert.equal(ids[ids.length - 1], 'other', '兜底行必须排最后，否则会吃掉其他行的影响统计');
+    assert.equal(Matrix.MATRIX_ROWS[Matrix.MATRIX_ROWS.length - 1].glob, '**', '兜底行 glob 应为 **');
+    for (const row of Matrix.MATRIX_ROWS) {
+      assert.ok(row.label && row.glob && row.probe, `行 ${row.id} 缺少 label / glob / probe`);
+    }
+    assert.deepEqual(Matrix.MATRIX_STATES, ['allow', 'ask', 'deny'], '三态顺序决定点击循环');
+  });
+
+  test('矩阵初始状态来自当前策略的真实裁决，不是写死的默认值', async () => {
+    const { parsePolicy } = await import(pathToFileURL(path.join(root, 'src/policy/parse.js')).href);
+    const { matchPath } = await import(pathToFileURL(path.join(root, 'src/kernel/glob.js')).href);
+    const { decide } = await import(pathToFileURL(path.join(root, 'src/kernel/decide.js')).href);
+    const Matrix = await import(pathToFileURL(path.join(root, 'web', 'matrix.js')).href);
+
+    const policyText = readTemplate().match(/const DEFAULT_POLICY = `([\s\S]*?)`;/)[1].replace(/\\\$\{/g, '${');
+    const parsed = parsePolicy(policyText);
+    assert.ok(parsed.ok, `默认策略解析失败：${JSON.stringify(parsed.errors)}`);
+
+    const ctx = { project: 'C:/Users/ASUS/Desktop/git sample/Agent护栏/agent-guard', home: 'C:/Users/ASUS' };
+    const states = Matrix.readStates(parsed.policy, ctx, { decide, matchPath });
+    const state = (id) => states.find((item) => item.id === id);
+
+    assert.deepEqual([state('project').read, state('project').write], ['allow', 'allow'], '项目根默认读写都放行');
+    assert.equal(state('ssh').write, 'deny', 'SSH 目录写入应被 secret-write 拒绝');
+    assert.equal(state('dotenv').read, 'deny', '.env 读取应被 secret-read 拒绝');
+    assert.equal(state('cloud').read, 'deny', '云凭据读取应被拒绝');
+    assert.equal(state('desktop').write, 'ask', '桌面写入走 outside-repo-write 的 ask');
+  });
+
+  test('矩阵→策略：生成的规则可解析，合并后状态生效，重复合并幂等', async () => {
+    const { parsePolicy } = await import(pathToFileURL(path.join(root, 'src/policy/parse.js')).href);
+    const { matchPath } = await import(pathToFileURL(path.join(root, 'src/kernel/glob.js')).href);
+    const { decide } = await import(pathToFileURL(path.join(root, 'src/kernel/decide.js')).href);
+    const Matrix = await import(pathToFileURL(path.join(root, 'web', 'matrix.js')).href);
+
+    const policyText = readTemplate().match(/const DEFAULT_POLICY = `([\s\S]*?)`;/)[1].replace(/\\\$\{/g, '${');
+    const ctx = { project: 'C:/Users/ASUS/Desktop/git sample/Agent护栏/agent-guard', home: 'C:/Users/ASUS' };
+    const kernel = { decide, matchPath };
+
+    const row = Matrix.rowById('desktop');
+    const single = parsePolicy(`version = 1\n\n[defaults]\nverdict = "ask"\n\n${Matrix.policyBlock(row, 'write', 'allow')}\n`);
+    assert.ok(single.ok, `矩阵生成的规则块本身必须可解析：${JSON.stringify(single.errors)}`);
+    assert.equal(single.policy.rules[0].id, 'matrix-desktop-write', '规则 id 应可预测，便于同 id 覆盖');
+    assert.equal(single.policy.rules[0].effect, 'write');
+    assert.equal(single.policy.rules[0].paths[0], '~/Desktop/**');
+
+    const changed = [
+      { id: 'desktop', effect: 'write', from: 'ask', to: 'allow' },
+      { id: 'project', effect: 'read', from: 'allow', to: 'ask' },
+    ];
+    const blocks = Matrix.blocksFor(changed);
+    assert.equal(blocks.length, 2);
+
+    const merged = Matrix.mergeRules(policyText, blocks);
+    assert.equal(merged.added, 2, '新 id 应追加');
+    assert.equal(merged.replaced, 0);
+    const parsedMerged = parsePolicy(merged.text);
+    assert.ok(parsedMerged.ok, `合并后策略必须可解析：${JSON.stringify(parsedMerged.errors)}`);
+
+    const after = Matrix.readStates(parsedMerged.policy, ctx, kernel);
+    assert.equal(after.find((item) => item.id === 'desktop').write, 'allow', '桌面写入应变为 allow');
+    assert.equal(after.find((item) => item.id === 'project').read, 'ask', '项目根读取应变为 ask');
+
+    const again = Matrix.mergeRules(merged.text, blocks);
+    assert.equal(again.added, 0, '重复合并不应重复追加');
+    assert.equal(again.replaced, 2, '同 id 应整块替换');
+    assert.equal(again.text, merged.text, '重复合并结果应完全一致（幂等，不制造 diff 噪声）');
+  });
+
+  test('影响统计按「第一个命中的行」计数，兜底行不会把所有样例都吞掉', async () => {
+    const { matchPath } = await import(pathToFileURL(path.join(root, 'src/kernel/glob.js')).href);
+    const Matrix = await import(pathToFileURL(path.join(root, 'web', 'matrix.js')).href);
+    const ctx = { project: 'C:/Users/ASUS/Desktop/git sample/Agent护栏/agent-guard', home: 'C:/Users/ASUS' };
+
+    const counts = Matrix.impactCounts([
+      { event: { kind: 'read', paths: [`${ctx.project}/README.md`] } },
+      { event: { kind: 'read', paths: [`${ctx.project}/src/a.js`] } },
+      { event: { kind: 'write', paths: ['~/Desktop/notes.txt'] } },
+      { event: { kind: 'read', paths: ['~/.ssh/id_rsa'] } },
+      { event: { kind: 'exec', paths: [], command: 'rm -rf /tmp/x' } },
+    ], ctx, { matchPath });
+
+    assert.equal(counts.get('project').read, 2, '项目根两条读');
+    assert.equal(counts.get('desktop').write, 1, '桌面一条写');
+    assert.equal(counts.get('ssh').read, 1, 'SSH 一条读');
+    assert.equal(counts.get('other').read + counts.get('other').write, 0, '兜底行不该再重复计入已归行的样例');
+    assert.equal(counts.get('dotenv').read, 0);
+  });
+
+  test('重叠行必须可见：桌面包含项目根，兜底行覆盖全部，且 deny 会连带一票否决', async () => {
+    const { parsePolicy } = await import(pathToFileURL(path.join(root, 'src/policy/parse.js')).href);
+    const { matchPath } = await import(pathToFileURL(path.join(root, 'src/kernel/glob.js')).href);
+    const { decide } = await import(pathToFileURL(path.join(root, 'src/kernel/decide.js')).href);
+    const Matrix = await import(pathToFileURL(path.join(root, 'web', 'matrix.js')).href);
+
+    const ctx = { project: 'C:/Users/ASUS/Desktop/git sample/Agent护栏/agent-guard', home: 'C:/Users/ASUS' };
+    const kernel = { decide, matchPath };
+
+    const desktop = Matrix.rowById('desktop');
+    const project = Matrix.rowById('project');
+    const other = Matrix.rowById('other');
+
+    const desktopOverlaps = Matrix.overlapRows(desktop, ctx, kernel).map((row) => row.id);
+    assert.ok(desktopOverlaps.includes('project'), '桌面这一行天然包含项目根（项目就建在桌面上），必须显式提示');
+    const projectOverlaps = Matrix.overlapRows(project, ctx, kernel).map((row) => row.id);
+    assert.deepEqual(projectOverlaps, ['dotenv'], '项目根包含 .env 这一行（.env 就在项目里），但压不到桌面');
+    assert.ok(!projectOverlaps.includes('desktop'), '项目根不该反过来覆盖桌面');
+    assert.equal(
+      Matrix.overlapRows(other, ctx, kernel).length,
+      Matrix.MATRIX_ROWS.length - 1,
+      '兜底行覆盖其余所有行，界面必须提示「改兜底等于全局生效」',
+    );
+
+    // 重叠 + deny 一票否决：给桌面设禁止，项目文件也跟着禁止——这不是 bug，是事实，界面必须让它显形。
+    const policyText = readTemplate().match(/const DEFAULT_POLICY = `([\s\S]*?)`;/)[1].replace(/\\\$\{/g, '${');
+    const merged = Matrix.mergeRules(policyText, Matrix.blocksFor([{ id: 'desktop', effect: 'write', from: 'ask', to: 'deny' }]));
+    const parsed = parsePolicy(merged.text);
+    assert.ok(parsed.ok, JSON.stringify(parsed.errors));
+    const states = Matrix.readStates(parsed.policy, ctx, kernel);
+    assert.equal(states.find((item) => item.id === 'project').write, 'deny', '桌面写禁止必须连带把项目根写变成禁止');
+    assert.equal(states.find((item) => item.id === 'project').read, 'allow', '读不受影响：这一条只写了 write');
   });
 
   test('G1：十组等价写法裁决 verdict 与命中规则彼此一致，归一 canonical 相同', async () => {

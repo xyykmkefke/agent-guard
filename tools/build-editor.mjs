@@ -18,6 +18,31 @@ const KERNEL_ORDER = [
   'src/kernel/decide.js',
 ];
 
+// 目录权限矩阵是纯逻辑模块，和内核一样内联进单文件；它自己不带 import，内核函数由调用方注入。
+const MATRIX_ORDER = ['web/matrix.js'];
+
+const MATRIX_EXPORTS = [
+  'MATRIX_EFFECTS',
+  'MATRIX_STATES',
+  'MATRIX_STATE_LABELS',
+  'MATRIX_EFFECT_LABELS',
+  'MATRIX_ROWS',
+  'expandText',
+  'rowById',
+  'ruleIdFor',
+  'probeEvent',
+  'stateOf',
+  'readStates',
+  'changedCells',
+  'policyBlock',
+  'blocksFor',
+  'splitPolicy',
+  'joinPolicy',
+  'mergeRules',
+  'impactCounts',
+  'overlapRows',
+];
+
 const TEMPLATE_REL = 'web/editor.template.html';
 const DIST_REL = 'dist/guard-editor.html';
 const PLACEHOLDER = '<!--__KERNEL__-->';
@@ -72,10 +97,12 @@ function main() {
   const distPath = path.join(root, DIST_REL);
 
   // 1. 先收集缺哪些内核文件，一次性报全，不边读边崩。
-  const missing = KERNEL_ORDER.map((rel) => path.join(root, rel)).filter((file) => !fs.existsSync(file));
+  const missing = [...KERNEL_ORDER, ...MATRIX_ORDER]
+    .map((rel) => path.join(root, rel))
+    .filter((file) => !fs.existsSync(file));
   if (missing.length > 0) {
     const messages = [
-      `以下 ${missing.length} 个内核文件缺失，无法内联：`,
+      `以下 ${missing.length} 个内联源文件缺失，无法内联：`,
       ...missing.map((file) => `    ${file}`),
       '补齐方式：等待主线按 docs/内核接口约定.md §7 落盘上述文件后，重新运行 npm run build:editor；本脚本不会生成占位内核或半成品 dist。',
     ];
@@ -86,24 +113,26 @@ function main() {
     fail([`模板文件不存在：${templatePath}`]);
   }
 
-  // 2. 读内核并裁剪。
+  // 2. 读内核与矩阵模块并裁剪。
   const diagnostics = [];
-  const stripped = KERNEL_ORDER.map((rel) => {
+  const stripped = [...KERNEL_ORDER, ...MATRIX_ORDER].map((rel) => {
     const file = path.join(root, rel);
     const text = fs.readFileSync(file, 'utf8');
     return stripKernelSource(rel, text, diagnostics);
   });
+  const kernelSource = stripped.slice(0, KERNEL_ORDER.length).join('\n\n');
+  const matrixSource = stripped.slice(KERNEL_ORDER.length).join('\n\n');
 
   if (diagnostics.length > 0) {
     fail([...diagnostics, '请对应主线文件修正为契约 §0 的单行 import / 顶格 export 后再构建。']);
   }
 
-  // 3. 组装 IIFE，挂到 globalThis.GuardKernel（契约 §7 的五个导出）。
+  // 3. 组装 IIFE：内核挂 globalThis.GuardKernel（契约 §7 的五个导出），矩阵挂 globalThis.GuardMatrix。
   const kernelBlock = [
     '(function () {',
     "  'use strict';",
     '',
-    stripped.join('\n\n'),
+    kernelSource,
     '',
     '  globalThis.GuardKernel = {',
     '    parsePolicy,',
@@ -111,6 +140,18 @@ function main() {
     '    normalizeCommand,',
     '    eventFromToolCall,',
     '    decide,',
+    '  };',
+    '})();',
+  ].join('\n');
+
+  const matrixBlock = [
+    '(function () {',
+    "  'use strict';",
+    '',
+    matrixSource,
+    '',
+    '  globalThis.GuardMatrix = {',
+    ...MATRIX_EXPORTS.map((name) => `    ${name},`),
     '  };',
     '})();',
   ].join('\n');
@@ -123,7 +164,7 @@ function main() {
   }
 
   // 用函数替换避免 replacement 字符串把内核源码里的 $` / $' / $$ 当成特殊模式展开。
-  const dist = template.replace(PLACEHOLDER, () => `<script>\n${kernelBlock}\n</script>`);
+  const dist = template.replace(PLACEHOLDER, () => `<script>\n${kernelBlock}\n\n${matrixBlock}\n</script>`);
 
   // 5. 产物自检：不允许任何外部引用。
   const forbiddenHits = [];
@@ -140,7 +181,7 @@ function main() {
   const normalized = dist.replace(/\r\n/g, '\n');
   fs.writeFileSync(distPath, normalized, 'utf8');
 
-  process.stdout.write(`[build-editor] 已生成 ${DIST_REL}（内联 ${KERNEL_ORDER.length} 个内核文件）\n`);
+  process.stdout.write(`[build-editor] 已生成 ${DIST_REL}（内联 ${KERNEL_ORDER.length} 个内核文件 + 目录权限矩阵）\n`);
 }
 
 main();
