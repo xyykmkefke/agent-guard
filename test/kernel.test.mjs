@@ -119,6 +119,20 @@ test('Windows 路径里的反斜杠不被当转义吃掉', () => {
   assert.equal(normalizeCommand('rm -rf "C:\\Users\\tester\\a\\"b"').segments[0].prog, 'rm');
 });
 
+test('藏在 find -exec / busybox / mkfs 版本号后面的删除也认得出', () => {
+  const forms = [
+    ['find C:/Users/tester/Desktop/old -exec rm -rf {} +', 'rm -f -r C:/Users/tester/Desktop/old'],
+    ['find C:/Users/tester/Desktop/old -execdir rm -r -f {} \\;', 'rm -f -r C:/Users/tester/Desktop/old'],
+    ['busybox rm -rf C:/Users/tester/Desktop/old', 'rm -f -r C:/Users/tester/Desktop/old'],
+    ['git push --force origin master', 'git -f push origin master'],
+    ['mkfs.ext4 /dev/sdb1', 'mkfs /dev/sdb1'],
+  ];
+  for (const [form, expected] of forms) {
+    const segment = normalizeCommand(form).segments[0];
+    assert.equal(segment.canonical, expected, `${form} → ${segment.canonical}`);
+  }
+});
+
 test('包装器不改变只读命令的放行', () => {
   for (const form of ['sudo ls -la', 'env LANG=C git status', 'command git diff --stat', 'timeout 30 git log --oneline']) {
     assert.equal(run('Bash', { command: form }).verdict.verdict, 'allow', form);

@@ -23,7 +23,7 @@ const MSDOS_FLAG_PROGS = new Set(['cmd', 'powershell', 'pwsh', 'rd', 'del', 'era
 // 包装器：真实命令藏在它们后面。不剥掉，`sudo rm -rf /` 就落不到 rm 的规则上（漏拦）。
 const WRAPPERS = new Set([
   'sudo', 'doas', 'env', 'nohup', 'time', 'command', 'exec',
-  'xargs', 'timeout', 'nice', 'ionice', 'stdbuf', 'setsid',
+  'xargs', 'timeout', 'nice', 'ionice', 'stdbuf', 'setsid', 'busybox',
 ]);
 
 // 这些包装器的选项会「吃掉」后面一个 token（如 sudo -u root、xargs -I {}、timeout -s KILL）
@@ -46,6 +46,7 @@ const FLAG_ALIASES = {
   ls: { '--all': '-a', '--long': '-l' },
   curl: { '--silent': '-s', '--fail': '-f', '--location': '-L' },
   chmod: { '--recursive': '-R' },
+  git: { '--force': '-f', '--recursive': '-r' },
 };
 
 export function baseName(value) {
@@ -225,8 +226,26 @@ export function stripWrappers(tokens, notes = []) {
   return { tokens: current, peeled };
 }
 
+// `find … -exec rm -rf {} +` 的删除意图藏在 -exec 后面：把它还原成 rm（目标取 find 的搜索路径）。
+function foldFindExec(tokens) {
+  if (baseName(tokens[0]).toLowerCase() !== 'find') return tokens;
+  const idx = tokens.findIndex((token) => /^-(exec|execdir)$/i.test(token));
+  if (idx < 0) return tokens;
+  const inner = tokens.slice(idx + 1).filter((token) => !/^(;|\\;|\+|\{\})$/.test(token));
+  if (inner.length === 0) return tokens;
+  const verb = baseName(inner[0]).toLowerCase();
+  if (verb !== 'rm' && !DELETE_VERBS.has(verb)) return tokens;
+  const target = tokens.slice(1, idx).find((token) => !token.startsWith('-')) ?? '.';
+  const flags = inner.slice(1).filter((token) => isFlagToken(token, verb)).flatMap(expandCluster);
+  const recursive = flags.some((flag) => flag === '-r' || flag === '-R' || DELETE_FLAG_ALIASES[flag.toLowerCase()] === '-r');
+  const force = flags.some((flag) => flag === '-f' || DELETE_FLAG_ALIASES[flag.toLowerCase()] === '-f');
+  return ['rm', ...(recursive ? ['-r'] : []), ...(force ? ['-f'] : []), target];
+}
+
 function normalizeSegmentTokens(tokens) {
   let prog = baseName(tokens[0]);
+  // mkfs.ext4 / mkfs.xfs 是同一条规则的适用对象
+  if (/^mkfs\./i.test(prog)) prog = 'mkfs';
   const rawFlags = [];
   const rawFlagTokens = [];
   const args = [];
@@ -262,6 +281,7 @@ export function normalizeCommand(text) {
     if (depth > 6) { notes.push('嵌套过深，已停止递归解包'); return; }
     for (const part of splitCommandSegments(source)) {
       let tokens = tokenize(part);
+      tokens = foldFindExec(tokens);
       // 剥壳与剥包装器交替进行：sudo sh -c "…" 这种要先剥 sudo 才认得出 sh
       for (let guard = 0; guard < 5 && tokens.length > 0; guard += 1) {
         const prog = baseName(tokens[0]);

@@ -6,6 +6,11 @@
 
 ## 阶段
 
+- **v0.11.0 藏在包装器与解释器参数里的删除（2026-12-02）**
+  - 第二轮对抗探针（18 种），又抓到三处"同一意图不同裁决"：`busybox rm -rf`、`find … -exec rm -rf {} +`、`git push --force` 都只到 `ask`；`mkfs.ext4` 因为 prog 带了扩展名，连 `mkfs` 规则都不命中。
+  - 修法：`busybox` 加入包装器名单（剥壳后就是 rm）；`find -exec/-execdir` 后接删除动词时折成 `rm`（目标取 find 的搜索路径，按 `-r/-f` 还原）；`git --force → -f`；`mkfs.*` 去掉版本后缀。
+  - 现在 18 种写法里 15 种 deny、3 种按设计 ask（`python -c shutil.rmtree`、`node -e fs.rmSync`、`perl -e unlink` 这类把删除藏在语言里的，静态归一不假装能解）；工作区内 `rm -rf build dist` 仍 ask。
+  - 测试 119（+1：find -exec / busybox / git --force / mkfs.ext4 归一）。
 - **v0.10.0 跨平台强删归一（2026-12-02）**
   - 起因是拿 15 种写法做对抗探针，发现同一件事命运不同：`bash -lc "rm -rf …"`、`powershell -Command "Remove-Item -Recurse -Force …"`、`cmd /c rd /s /q …`、`find … -delete` 都只落到 `ask`，而同义的 `bash -c` / 裸 `rm -rf` 是 `deny`。
   - 内核修三处：
