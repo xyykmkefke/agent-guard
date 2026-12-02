@@ -357,6 +357,68 @@
     color: var(--faint);
     font-size: 12px;
   }
+  /* 体检面板 */
+  .doctor-box {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 14px 12px;
+    margin-bottom: 16px;
+  }
+  .doctor-box > summary {
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 13px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .doctor-sub {
+    font-weight: 400;
+    color: var(--faint);
+    font-size: 12px;
+  }
+  #doctor-summary[data-tone="ok"] { color: var(--allow); }
+  #doctor-summary[data-tone="warn"] { color: var(--ask); }
+  #doctor-summary[data-tone="fail"] { color: var(--deny); }
+  #doctor-status[data-tone="fail"] { color: var(--deny); }
+  #doctor-status[data-tone="warn"] { color: var(--ask); }
+  .doctor-body:empty { display: none; }
+  .doctor-group {
+    margin-top: 10px;
+    font-size: 12px;
+    color: var(--faint);
+    letter-spacing: 0.04em;
+  }
+  .doctor-item {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    padding: 4px 0 4px 2px;
+    border-bottom: 1px dashed var(--border);
+  }
+  .doctor-mark { font-family: var(--mono); width: 14px; flex: none; }
+  .doctor-item[data-level="ok"] .doctor-mark { color: var(--allow); }
+  .doctor-item[data-level="warn"] .doctor-mark { color: var(--ask); }
+  .doctor-item[data-level="fail"] .doctor-mark { color: var(--deny); }
+  .doctor-title { font-size: 13px; }
+  .doctor-item[data-level="fail"] .doctor-title { color: var(--deny); }
+  .doctor-detail {
+    font-size: 12px;
+    color: var(--muted);
+    font-family: var(--mono);
+    word-break: break-all;
+  }
+  .doctor-fix {
+    margin-top: 6px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: var(--ask-bg);
+    color: var(--ask);
+    font-size: 12px;
+  }
+  .doctor-fix.ok { background: var(--allow-bg); color: var(--allow); }
 </style>
 </head>
 <body>
@@ -372,6 +434,15 @@
 
 <main class="layout">
   <section class="pane matrix-pane">
+    <details class="doctor-box" id="doctor-box" open>
+      <summary>体检 · <span id="doctor-summary" data-tone="">还没跑过</span><span class="doctor-sub">装完先看这一格：钩子挂没挂、关键防护是否真生效、审计链完不完整</span></summary>
+      <p class="matrix-lede" style="margin-top:8px">它不读规则文本猜结论，而是拿六个探针真问一次内核：读私钥、改自己的策略、工作区外强删、工作区内清理、未知域名、<span style="font-family:var(--mono)">printenv</span> 读凭据。只读，不会改你的策略文件。</p>
+      <div class="matrix-actions">
+        <button id="btn-doctor" class="primary">跑一次体检</button>
+        <span id="doctor-status"></span>
+      </div>
+      <div id="doctor-body" class="doctor-body"></div>
+    </details>
     <div class="pane-head">
       <h2>目录权限矩阵</h2>
       <span class="hint">任务跑之前先把边界点掉：每格三态循环「允许 → 需审批 → 禁止」</span>
@@ -1342,8 +1413,7 @@ $('custom-verdict').addEventListener('click', () => {
   customVerdict = Presets.CUSTOM_VERDICTS[(index + 1) % Presets.CUSTOM_VERDICTS.length];
   renderCustom();
 });
-$('btn-custom-add').addEventListener('click', addCustom);
-$('custom-value').addEventListener('keydown', (event) => {
+$('btn-custom-add').addEventListener('click', addCustom);$('custom-value').addEventListener('keydown', (event) => {
   if (event.key === 'Enter') addCustom();
 });
 $('custom-list').addEventListener('click', (event) => {
@@ -1352,6 +1422,61 @@ $('custom-list').addEventListener('click', (event) => {
   const cell = event.target.closest('[data-custom]');
   if (cell) cycleCustom(cell.dataset.custom);
 });
+$('btn-doctor').addEventListener('click', () => runDoctorCheck());
+
+// ---------- 体检（服务模式下才有；只读） ----------
+const DOCTOR_MARK = { ok: '✓', warn: '⚠', fail: '✗' };
+const DOCTOR_WORD = { ok: '全部通过', warn: '有警告', fail: '有缺口' };
+let doctorRunning = false;
+
+async function runDoctorCheck() {
+  const status = $('doctor-status');
+  if (!Bridge) {
+    status.textContent = '体检需要本地服务：在项目目录跑 npm run editor，从这里打开页面';
+    status.dataset.tone = 'fail';
+    return;
+  }
+  if (doctorRunning) return;
+  doctorRunning = true;
+  status.textContent = '正在跑探针…';
+  status.dataset.tone = '';
+  try {
+    const data = await Bridge.doctor();
+    renderDoctor(data);
+    status.textContent = '刚跑完';
+  } catch (error) {
+    status.textContent = `体检失败：${error.message}`;
+    status.dataset.tone = 'fail';
+  } finally {
+    doctorRunning = false;
+  }
+}
+
+function renderDoctor(data) {
+  const summary = $('doctor-summary');
+  summary.dataset.tone = data.level;
+  summary.textContent = `${DOCTOR_MARK[data.level]} ${DOCTOR_WORD[data.level]} · 退出码 ${data.exitCode}`;
+  const rows = [];
+  for (const section of data.sections) {
+    rows.push(`<div class="doctor-group">${escapeHtml(section.name)}</div>`);
+    for (const item of section.items) {
+      rows.push(`<div class="doctor-item" data-level="${item.level}">
+        <span class="doctor-mark">${DOCTOR_MARK[item.level]}</span>
+        <div>
+          <div class="doctor-title">${escapeHtml(item.title)}</div>
+          <div class="doctor-detail">${escapeHtml(item.detail || '')}${item.note ? ` · ${escapeHtml(item.note)}` : ''}</div>
+        </div>
+      </div>`);
+    }
+  }
+  if (data.fixes?.length) {
+    rows.push('<div class="doctor-group">要修的</div>');
+    for (const fix of data.fixes) rows.push(`<div class="doctor-fix">→ ${escapeHtml(fix.fix)}</div>`);
+  } else {
+    rows.push('<div class="doctor-fix ok">都通过了：策略在生效，审计链完整，没有发现缺口。</div>');
+  }
+  $('doctor-body').innerHTML = rows.join('');
+}
 
 // ---------- 初始化 ----------
 function startWithPolicy(text) {
@@ -1400,6 +1525,8 @@ function boot() {
     startWithPolicy(text);
     setSaveStatus(data?.exists ? `已载入 ${shortPath(Bridge.policyPath)}` : '策略文件不存在，已载入内置草案（点保存即写入）', data?.exists ? '' : 'bad');
     if (data?.errors?.length) renderPolicyErrors(data.errors);
+    // 打开就顺手体检一次：用户最想知道的是"我装的这套到底生效没有"。
+    runDoctorCheck();
   }).catch((error) => {
     startWithPolicy(DEFAULT_POLICY);
     setSaveStatus(`读策略失败：${error.message}（仍可编辑，保存会重试）`, 'bad');

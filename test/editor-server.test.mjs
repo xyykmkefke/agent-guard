@@ -132,6 +132,33 @@ test('status 接口报策略大小、审计条数与路径', async () => {
   });
 });
 
+test('doctor 接口：只读、要 token、返回分节结论与 6 条防护探针', async () => {
+  await withServer(async ({ url, policyPath }) => {
+    const denied = await fetch(`${url}/api/doctor`);
+    assert.equal(denied.status, 401);
+
+    const before = fs.readFileSync(policyPath, 'utf8');
+    const response = await fetch(`${url}/api/doctor`, { headers: { 'x-guard-token': 'test-token' } });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.ok, true);
+    assert.ok(body.level === 'ok' || body.level === 'warn' || body.level === 'fail');
+
+    const sections = new Map(body.sections.map((section) => [section.name, section.items]));
+    assert.ok(sections.get('策略'), '应有策略分节');
+    assert.ok(sections.get('钩子'), '应有钩子分节');
+    assert.equal(sections.get('防护').length, 6, '六条防护探针');
+    for (const item of sections.get('防护')) {
+      assert.ok(item.title && item.detail, '每条探针都要能解释实际裁决');
+      assert.ok(!('policy' in item) && !('text' in item), '接口不该把策略正文和内核对象塞回页面');
+    }
+    for (const item of sections.get('防护')) {
+      assert.ok(item.id, '探针要有稳定 id，页面才能定位');
+    }
+    assert.equal(fs.readFileSync(policyPath, 'utf8'), before, '体检必须只读');
+  });
+});
+
 test('writePolicy 与 countLines：无文件时不留备份，有文件时备份可读', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-wp-'));
   const file = path.join(dir, 'guard.policy');

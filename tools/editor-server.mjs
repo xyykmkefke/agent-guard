@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parsePolicy } from '../src/policy/parse.js';
+import { runDoctor } from '../src/doctor.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const DEFAULT_HTML = path.join(ROOT, 'dist', 'guard-editor.html');
@@ -96,6 +97,11 @@ export function createServer({ policyPath = DEFAULT_POLICY, auditPath = DEFAULT_
       return res.end(page);
     }
 
+    if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/favicon.ico') {
+      res.writeHead(204, { 'cache-control': 'no-store' });
+      return res.end();
+    }
+
     if (url.pathname.startsWith('/api/')) {
       if (req.headers['x-guard-token'] !== token && url.searchParams.get('t') !== token) {
         return json(res, 401, { ok: false, error: 'token 不匹配' });
@@ -135,6 +141,22 @@ export function createServer({ policyPath = DEFAULT_POLICY, auditPath = DEFAULT_
           policyBytes: exists ? fs.statSync(policyPath).size : 0,
           auditPath,
           auditLines: countLines(auditPath),
+        });
+      }
+
+      // 体检：把 `guard doctor` 的结论搬进页面。只读——探针只问内核，不改任何文件。
+      if (req.method === 'GET' && url.pathname === '/api/doctor') {
+        const report = runDoctor({ policyPath, logPath: auditPath, cwd: process.cwd() });
+        return json(res, 200, {
+          ok: true,
+          level: report.level,
+          exitCode: report.exitCode,
+          paths: report.paths,
+          sections: report.sections.map((section) => ({
+            name: section.name,
+            items: section.items.map(({ policy, text, records, ...rest }) => rest),
+          })),
+          fixes: report.fixes.map((item) => ({ level: item.level, title: item.title, fix: item.fix })),
         });
       }
 

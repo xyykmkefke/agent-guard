@@ -47,5 +47,10 @@
     async status() {
       return toJson(await fetch('/api/status', { headers, cache: 'no-store' }));
     },
+
+    // 体检：只读接口，不碰策略文件。
+    async doctor() {
+      return toJson(await fetch('/api/doctor', { headers, cache: 'no-store' }));
+    },
   };
 })();
