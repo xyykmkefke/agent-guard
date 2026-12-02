@@ -146,6 +146,8 @@ mock 是 100 行以内的 Messages 服务（`/tmp/ccmock/server.mjs`，127.0.0.1
 
 同一台机器上 `doctor`（假 HOME）：13 项全过、exit 0，第 10 条探针「工作区外写文件要经过人」实际裁决 `ask / outside-repo-write`，规则节不再报死规则。
 
+再加一条 `guard selftest`（v0.13.4）：拿 `settings.json` 里那条真钩子命令跑 8 个场景，8/8 符合预期，审计 34 条链完整。它和上表六场景的区别是：上表由真 `claude` 发起调用，这里由脚本按 PreToolUse 协议发起，但被测对象都是装进去的那条命令本身。
+
 踩过的坑：`pkill -f "ccmock/serve[r].mjs"` 杀不掉旧 mock（进程命令行其实是 `node server.mjs`），端口被旧进程占着会 `EADDRINUSE`，而旧进程继续用旧 `MOCK_CMD` 应答——表现为「以为在测 rm，其实还在跑上一轮的 curl」。清端口要用 `fuser -k 8799/tcp`；同理 `pkill -f editor-server.mjs` 会连自己所在的 bash 一起杀掉。
 
 ## 8. 还没验的

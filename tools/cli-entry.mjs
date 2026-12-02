@@ -30,6 +30,7 @@ const HELP = `agent-guard —— Agent 执行前的边界层（v${readVersion()}
 用法：
   agent-guard setup [--dry-run] [--status] [--uninstall]   装/看/撤（写 ~/.guard 与 ~/.claude/settings.json）
   agent-guard editor [--policy <path>] [--port <n>] [--no-open]   起本地编辑器，直接读写真实策略
+  agent-guard selftest [--settings <path>] [--json]                拿真钩子命令跑 8 个场景（只读）
   agent-guard check|observe|draft|run|review|verify|anchor|label|init …   直接转发给 guard CLI
   agent-guard version|--version|-v                         打印版本号
 

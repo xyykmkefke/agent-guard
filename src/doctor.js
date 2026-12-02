@@ -335,6 +335,8 @@ export function formatDoctor(report) {
     lines.push('');
     lines.push('都通过了。策略在生效，审计链完整，没有发现缺口。');
   }
+  lines.push('');
+  lines.push('这一步问的是内核。想验「settings.json 里那条钩子命令本身」：guard selftest（只读，跑 8 个场景）。');
   return lines.join('\n');
 }
 

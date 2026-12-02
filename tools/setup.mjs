@@ -319,6 +319,7 @@ function doInstall(argv, paths) {
   printNextSteps(paths);
   if (!hasFlag(argv, 'no-doctor')) printInstallCheck(paths);
   console.log('');
+  console.log('想验「装进来的这条钩子真的会拦」：guard selftest（安装包是 agent-guard selftest）—— 拿 settings.json 里那条命令跑 8 个场景，核对退出码与输出协议。');
   console.log('提醒：Codex 目前只有回合结束通知，没有执行前钩子，所以 guard 在 Codex 下只能记录、不能拦。');
   return 0;
 }

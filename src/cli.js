@@ -14,6 +14,7 @@ import { normalizeCommand } from './kernel/argv.js';
 import { AuditLog, defaultLogPath, defaultAnchorPath, anchorHead, readAnchors, verifyAgainstAnchor, verifyChain } from './audit/log.js';
 import { ReviewQueue, defaultQueuePath, summarize } from './review/queue.js';
 import { runDoctor, formatDoctor } from './doctor.js';
+import { runSelftest, formatSelftest } from './selftest.js';
 import { isDirectRun } from './util/is-main.js';
 
 const HOME = os.homedir();
@@ -47,6 +48,10 @@ const HELP = `guard —— Agent 执行前的边界层（v${VERSION}）
                                                         体检：策略能不能解析、钩子挂没挂、
                                                         关键防护是否真生效、审计链完不完整
                                                         退出码 0 全过 / 1 有警告 / 2 有缺口
+  guard selftest [--settings] [--log] [--keep] [--json]
+                                                        拿 settings.json 里那条真钩子命令跑 8 个场景，
+                                                        核对退出码与输出协议（只读，不改策略）
+                                                        退出码 0 全对 / 1 有不符 / 2 钩子没装
   guard help
   guard version                                           打印版本号
 
@@ -663,6 +668,23 @@ function cmdAnchor(argv) {
   return 0;
 }
 
+function cmdSelftest(argv) {
+  const settingsPath = argOf(argv, 'settings', null);
+  const logPath = argOf(argv, 'log', null);
+  const keep = argv.includes('--keep');
+  const report = runSelftest({
+    settingsPath: settingsPath ?? undefined,
+    logPath: logPath ?? undefined,
+    keep,
+  });
+  if (argv.includes('--json')) {
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    return report.code;
+  }
+  process.stdout.write(`${formatSelftest(report)}\n`);
+  return report.code;
+}
+
 function cmdDoctor(argv) {
   const strArg = (name) => {
     const value = argOf(argv, name);
@@ -703,6 +725,7 @@ export async function main(argv) {
     case 'verify': return cmdVerify(argv);
     case 'anchor': return cmdAnchor(argv);
     case 'doctor': return cmdDoctor(argv);
+    case 'selftest': return cmdSelftest(argv);
     case 'label': return cmdLabel(argv);
     case 'help':
     case '--help':
