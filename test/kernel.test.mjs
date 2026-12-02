@@ -159,27 +159,6 @@ why = "凭据变量"
 });
 
 test('同一组路径读/写两条规则时，exec 命令按方向归属', () => {
-  const policy = parsePolicy(`
-version = 1
-
-[defaults]
-verdict = "ask"
-
-[[rule]]
-id = "secret-read"
-effect = "read"
-verdict = "deny"
-paths = ["~/.ssh/**"]
-why = "读私钥"
-
-[[rule]]
-id = "secret-write"
-effect = "write"
-verdict = "deny"
-paths = ["~/.ssh/**"]
-why = "改私钥"
-`).policy;
-
   const judge = (command) => decide(eventFromToolCall({ tool: 'Bash', input: { command }, cwd: CWD, home: HOME, harness: 'manual' }), policy, { home: HOME });
 
   const read = judge('ls ~/.ssh');

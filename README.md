@@ -64,7 +64,7 @@ npm run setup -- --force   # 想重置默认策略
 
 ## 2. 状态
 
-**进行中 · v0.12.0 凭据变量连 `echo` 也算**（2026-12-02）：`env` 规则原先只认 `printenv TOKEN` / `env TOKEN` 这种把变量名写在参数里的写法；现在 shell 展开的 `echo $GITHUB_TOKEN`、`printf "%s" ${AWS_SECRET_ACCESS_KEY}` 也按变量名命中——值看不见，但变量名在命令行上明明白白，`echo $PATH` 不受影响。同时 exec 事件会先判断这条命令是读还是写（写类程序 + `>`/`>>` 重定向），让 `ls ~/.ssh` 报 `secret-read` 而不是 `secret-write`；这个方向只影响规则归属与同分优先级，不放宽 `deny`/`ask`。`npm test` 121 项全过。阶段与下一步见 `STATUS.md`；策略写法见 `docs/策略文件说明.md` §4.2；实测过程见 `docs/真机实测-ClaudeCode.md`。
+**进行中 · v0.12.1 读/写方向 + 凭据变量**（2026-12-02）：`env` 规则原先只认 `printenv TOKEN` / `env TOKEN` 这种把变量名写在参数里的写法；现在 shell 展开的 `echo $GITHUB_TOKEN`、`printf "%s" ${AWS_SECRET_ACCESS_KEY}` 也按变量名命中——值看不见，但变量名在命令行上明明白白，`echo $PATH` 不受影响。exec 事件会先判断这条命令是读还是写（写类程序 + `>`/`>>` 重定向），路径规则按方向加权；默认策略的 `secret-read` 同时覆盖整个 `~/.ssh/**`、`~/.aws/**`，于是 `ls ~/.ssh` 归 `secret-read`、`touch ~/.ssh/x` 归 `secret-write`。方向只影响规则归属与同分优先级，不放宽 `deny`/`ask`。`npm test` 121 项全过。阶段与下一步见 `STATUS.md`；策略写法见 `docs/策略文件说明.md` §4.2；实测过程见 `docs/真机实测-ClaudeCode.md`。
 
 ## 3. 依赖与运行环境
 

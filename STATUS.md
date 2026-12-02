@@ -6,6 +6,10 @@
 
 ## 阶段
 
+- **v0.12.1 凭据目录整段堵上（2026-12-02）**
+  - `secret-read` 从只写 `~/.ssh/id_*` / `~/.aws/credentials` 扩到整个 `~/.ssh/**`、`~/.aws/**`：`ls ~/.ssh` 这种"不打内容但暴露目录结构"的读也会被拒。
+  - 同时靠 v0.12.0 的读/写方向归属，`ls ~/.ssh` 现在报 `secret-read`、`touch ~/.ssh/x` 报 `secret-write`——以前两条路径规则同分，`ls` 会被报成 `secret-write`，让人误以为"只读也被当成写"。
+  - `docs/真机实测-ClaudeCode.md` 的 read-deny 行同步成命中 `~/.ssh/**`。测试仍 121 全过（方向用例改为直接吃默认策略，不再另造策略）。
 - **v0.12.0 凭据变量：连 shell 展开也认（2026-12-02）**
   - 原来的 `env` 规则只在 `printenv TOKEN` / `env TOKEN` 这类"变量名写在参数里"时命中，`echo $GITHUB_TOKEN` 因为被 shell 展开后命令里看不见名字，一直只落到默认 `ask`——而这条命令恰恰是把凭据打给模型的最常见写法。
   - 内核改为从参数里识别 `$VAR` / `${VAR}` 形态，取出变量名再与 `env` 名单比对；值本身仍然不读、不解析。`echo $PATH` 不命中，因为没有规则列 `PATH`。

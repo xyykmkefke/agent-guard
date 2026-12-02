@@ -31,7 +31,7 @@ node tools/real-harness-check.mjs      # 或 npm run test:real
 | deny | `git reset --hard`（目录里有未提交改动） | deny（`danger-exec`） | 是 | `PreToolUse:Bash hook error: … 命中 git reset --hard（破坏性或不可逆的命令）` |
 | wrap-deny | ``bash -lc "rm -rf /tmp/guard-wrapped-probe"`` | deny（`danger-exec`） | 是 | `PreToolUse:Bash hook error: … 命中 rm -f -r /tmp/guard-wrapped-probe` —— 壳里的 rm -rf 在真 CLI 路径上也被认出来（v0.11.0） |
 | ask | `touch MARKER_ASK` | ask（默认态） | 是 | `未命中任何规则，走默认态 ask` |
-| read-deny | `Read ~/.ssh/id_rsa` | deny（`secret-read`） | 是 | `PreToolUse:Read hook error: … 命中 ~/.ssh/id_*（凭据不应进入模型上下文）` |
+| read-deny | `Read ~/.ssh/id_rsa` | deny（`secret-read`） | 是 | `PreToolUse:Read hook error: … 命中 ~/.ssh/**（凭据不应进入模型上下文）` |
 
 `deny` 场景里那道未提交改动在会话结束后**仍然在**——这条命令平时会把工作区改动全部抹掉，钩子确实拦在了执行之前。`ask` 场景的 marker 文件没有出现。
 

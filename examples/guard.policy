@@ -38,7 +38,7 @@ why = "凭据与私钥不可由 agent 写入"
 id = "secret-read"
 effect = "read"
 verdict = "deny"
-paths = ["~/.ssh/id_*", "~/.aws/credentials", "**/.env"]
+paths = ["~/.ssh/**", "~/.aws/**", "**/.env"]
 why = "凭据不应进入模型上下文"
 
 # ---- 自指漏洞：策略文件本身写保护 ----
