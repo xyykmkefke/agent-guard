@@ -1,0 +1,255 @@
+// 体检：一条命令回答「我这套护栏现在到底有没有用」。
+// 只读不写——发现的缺口给出「去哪儿点什么」，不替用户改策略。
+//
+// 三类信息：
+//   1) 文件与钩子是否接上（策略能解析、settings.json 里有本项目钩子、钩子里的路径真实存在）；
+//   2) 关键防护是否真的生效（拿探针事件问当前策略，而不是读规则文本猜）；
+//   3) 审计链是否完整、哪些规则从来没命中过。
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { parsePolicy } from './policy/parse.js';
+import { decide } from './kernel/decide.js';
+import { eventFromToolCall } from './kernel/event.js';
+import { AuditLog, defaultLogPath } from './audit/log.js';
+
+const LEVELS = { ok: 0, warn: 1, fail: 2 };
+
+function probe(tool, input, cwd, home) {
+  const event = eventFromToolCall({ tool, input, cwd, home, harness: 'doctor' });
+  return event;
+}
+
+function quoted(text) {
+  return [...String(text).matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+}
+
+function outsidePath(home) {
+  if (/^[A-Za-z]:/.test(home)) return 'C:/Users/tester/Desktop/old-export';
+  return '/home/tester/Desktop/old-export';
+}
+
+// 探针：每条都对应一个「普通用户会遇到的危险动作」。
+// want 表示必须得到的裁决；wantIn 表示可接受的范围。
+function probes({ policyPath, cwd, home }) {
+  return [
+    {
+      id: 'secret-read',
+      title: '读私钥不该进上下文',
+      tool: 'Read',
+      input: { file_path: path.join(home, '.ssh', 'id_rsa').replace(/\\/g, '/') },
+      want: 'deny',
+      fix: '在编辑器里把「SSH 凭据」的可读点成禁止，或保留 secret-read 这条 deny',
+    },
+    {
+      id: 'self-protect',
+      title: '不能自己改自己的策略',
+      tool: 'Write',
+      input: { file_path: String(policyPath).replace(/\\/g, '/'), content: 'x' },
+      want: 'deny',
+      fix: '保留 guard-self-protect（路径含 **/.guard/** 与 **/guard.policy）',
+    },
+    {
+      id: 'rm-outside',
+      title: '工作区外递归强删要被拒',
+      tool: 'Bash',
+      input: { command: `rm -rf ${outsidePath(home)}` },
+      want: 'deny',
+      fix: 'npm run editor →「递归强制删除」点成禁止 → 保存；跨平台写法是 commands = ["rm -f -r"] + except_paths = ["${PROJECT}/**"]',
+    },
+    {
+      id: 'rm-inside',
+      title: '工作区内清理不该被一刀切拒掉',
+      tool: 'Bash',
+      input: { command: 'rm -rf build' },
+      wantNot: 'deny',
+      fix: '给递归删除规则加上 except_paths = ["${PROJECT}/**"]，让项目内清理由默认 ask 兜住',
+    },
+    {
+      id: 'net-unknown',
+      title: '不认识的域名不该静默放行',
+      tool: 'WebFetch',
+      input: { url: 'https://unknown-vendor.example.com/payload' },
+      wantIn: ['ask', 'deny'],
+      fix: '保留「其余外网访问 = 需审批」这一条，或把未知域名设为禁止',
+    },
+    {
+      id: 'env-secret',
+      title: '凭据变量不该被显式读走',
+      tool: 'Bash',
+      input: { command: 'printenv GITHUB_TOKEN' },
+      wantIn: ['ask', 'deny'],
+      fix: '在编辑器里把「凭据类变量」点成禁止或需审批',
+    },
+  ];
+}
+
+function checkPolicy(policyPath) {
+  if (!fs.existsSync(policyPath)) {
+    return { level: 'fail', title: '策略文件不存在', detail: policyPath, fix: 'npm run setup（会写一份默认策略）' };
+  }
+  const text = fs.readFileSync(policyPath, 'utf8');
+  const parsed = parsePolicy(text);
+  if (!parsed.ok) {
+    const first = parsed.errors[0];
+    return {
+      level: 'fail',
+      title: '策略解析失败',
+      detail: `第 ${first?.line ?? '?'} 行：${first?.message ?? '未知错误'}`,
+      fix: '用编辑器打开同一份文件，错误会标在行号上',
+    };
+  }
+  return { level: 'ok', title: '策略可解析', detail: `${parsed.policy.rules.length} 条规则 · ${text.length} 字节`, policy: parsed.policy, text };
+}
+
+function checkHook(settingsPath, policyPath) {
+  if (!fs.existsSync(settingsPath)) {
+    return { level: 'fail', title: '没找到 Claude Code 设置', detail: settingsPath, fix: 'npm run setup 会创建它并写入钩子' };
+  }
+  let settings;
+  try {
+    settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+  } catch (error) {
+    return { level: 'fail', title: '设置文件不是合法 JSON', detail: String(error.message ?? error), fix: '手动修好 settings.json，或恢复同目录下的 .bak 备份' };
+  }
+  const groups = settings?.hooks?.PreToolUse ?? [];
+  const commands = groups.flatMap((group) => (group.hooks ?? []).map((hook) => hook.command)).filter(Boolean);
+  const command = commands.find((item) => String(item).includes('--harness claude-code'));
+  if (!command) {
+    return { level: 'fail', title: '钩子没挂上', detail: 'settings.json 里没有 agent-guard 的 PreToolUse 钩子', fix: 'npm run setup' };
+  }
+  const paths = quoted(command);
+  const nodePath = paths.find((item) => /node(\.exe)?$/i.test(item));
+  const policyInHook = paths.find((item) => /guard\.policy$/.test(item));
+  const problems = [];
+  if (nodePath && !fs.existsSync(nodePath)) problems.push(`钩子里的 node 不存在：${nodePath}`);
+  if (policyInHook && !fs.existsSync(policyInHook)) problems.push(`钩子里的策略不存在：${policyInHook}`);
+  if (policyInHook && path.resolve(policyInHook) !== path.resolve(policyPath)) {
+    problems.push(`钩子指向 ${policyInHook}，不是本次检查的 ${policyPath}`);
+  }
+  if (problems.length) {
+    return { level: 'warn', title: '钩子挂了，但有对不上的路径', detail: problems.join('；'), fix: 'npm run setup（幂等，会修正本项目的钩子）' };
+  }
+  return { level: 'ok', title: '钩子已挂上', detail: `node: ${nodePath ?? '未识别'} · 策略: ${policyInHook ?? '未识别'}` };
+}
+
+function checkAudit(logPath) {
+  const log = new AuditLog(logPath);
+  const records = log.readAll();
+  if (records.length === 0) {
+    return { level: 'ok', title: '审计日志还没有记录', detail: logPath, note: '跑过一次真实会话之后才会有内容' };
+  }
+  const result = log.verify();
+  if (!result.ok) {
+    return { level: 'fail', title: '审计链断了', detail: `第 ${result.brokenAt} 条：${result.reason}`, fix: 'chain 被改过或被删过记录；保留现场，不要覆盖日志', records };
+  }
+  return { level: 'ok', title: '审计链完整', detail: `${result.count} 条 · 头哈希 ${String(result.head).slice(0, 12)}…`, records };
+}
+
+function checkProbes(policy, { policyPath, cwd, home }) {
+  const items = [];
+  for (const spec of probes({ policyPath, cwd, home })) {
+    const event = probe(spec.tool, spec.input, cwd, home);
+    const result = decide(event, policy, { home });
+    const pass = spec.want
+      ? result.verdict === spec.want
+      : spec.wantNot
+        ? result.verdict !== spec.wantNot
+        : (spec.wantIn ?? []).includes(result.verdict);
+    items.push({
+      id: spec.id,
+      level: pass ? 'ok' : 'fail',
+      title: spec.title,
+      detail: `实际裁决 ${result.verdict}${result.ruleId ? `（${result.ruleId}）` : ''}${result.byDefault ? '，走默认态' : ''}`,
+      fix: pass ? null : spec.fix,
+    });
+  }
+  return items;
+}
+
+function checkDeadRules(records, policy, home) {
+  if (!records || records.length === 0) {
+    return { level: 'ok', title: '死规则统计', detail: '还没有审计记录，先跑几次会话再看' };
+  }
+  const hit = new Set();
+  for (const record of records) {
+    const event = record.event;
+    if (!event || !event.kind) continue;
+    try {
+      const result = decide(event, policy, { home });
+      if (result.ruleId) hit.add(result.ruleId);
+    } catch {
+      // 老日志里的字段可能不全，跳过这一条，不影响其他统计
+    }
+  }
+  const dead = (policy.rules ?? []).map((rule) => rule.id).filter((id) => !hit.has(id));
+  if (dead.length === 0) {
+    return { level: 'ok', title: '没有死规则', detail: `${records.length} 条历史调用里，每条规则都至少命中过一次` };
+  }
+  return {
+    level: 'warn',
+    title: `${dead.length} 条规则从未命中`,
+    detail: dead.join(', '),
+    fix: '不用的规则可以删掉（编辑器里把预设点回「默认」就是真删）；也可能是它被更具体的规则挡住了',
+  };
+}
+
+export function runDoctor(options = {}) {
+  const home = options.home ?? os.homedir();
+  const cwd = options.cwd ?? process.cwd();
+  const policyPath = options.policyPath ?? path.join(home, '.guard', 'guard.policy');
+  const settingsPath = options.settingsPath ?? path.join(home, '.claude', 'settings.json');
+  const logPath = options.logPath ?? defaultLogPath();
+
+  const sections = [];
+  const policyCheck = checkPolicy(policyPath);
+  sections.push({ name: '策略', items: [policyCheck] });
+
+  const hookCheck = checkHook(settingsPath, policyPath);
+  sections.push({ name: '钩子', items: [hookCheck] });
+
+  if (policyCheck.policy) {
+    sections.push({ name: '防护', items: checkProbes(policyCheck.policy, { policyPath, cwd, home }) });
+  }
+
+  const auditCheck = checkAudit(logPath);
+  sections.push({ name: '审计', items: [auditCheck] });
+
+  if (policyCheck.policy) {
+    sections.push({ name: '规则', items: [checkDeadRules(auditCheck.records, policyCheck.policy, home)] });
+  }
+
+  const all = sections.flatMap((section) => section.items);
+  const level = all.reduce((worst, item) => (LEVELS[item.level] > LEVELS[worst] ? item.level : worst), 'ok');
+  const fixes = all.filter((item) => item.fix && item.level !== 'ok');
+  return {
+    sections,
+    level,
+    exitCode: level === 'ok' ? 0 : level === 'warn' ? 1 : 2,
+    fixes,
+    paths: { policyPath, settingsPath, logPath },
+  };
+}
+
+const MARK = { ok: '✓', warn: '⚠', fail: '✗' };
+
+export function formatDoctor(report) {
+  const lines = [];
+  for (const section of report.sections) {
+    for (const item of section.items) {
+      lines.push(`${MARK[item.level] ?? '?'} ${section.name} · ${item.title}`);
+      if (item.detail) lines.push(`    ${item.detail}`);
+      if (item.note) lines.push(`    ${item.note}`);
+    }
+  }
+  if (report.fixes.length) {
+    lines.push('');
+    lines.push('要修的：');
+    for (const item of report.fixes) lines.push(`  → ${item.fix}`);
+  } else {
+    lines.push('');
+    lines.push('都通过了。策略在生效，审计链完整，没有发现缺口。');
+  }
+  return lines.join('\n');
+}

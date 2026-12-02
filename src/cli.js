@@ -13,6 +13,7 @@ import { eventFromToolCall } from './kernel/event.js';
 import { normalizeCommand } from './kernel/argv.js';
 import { AuditLog, defaultLogPath, defaultAnchorPath, anchorHead, readAnchors, verifyAgainstAnchor, verifyChain } from './audit/log.js';
 import { ReviewQueue, defaultQueuePath, summarize } from './review/queue.js';
+import { runDoctor, formatDoctor } from './doctor.js';
 
 const HOME = os.homedir();
 
@@ -31,6 +32,10 @@ const HELP = `guard —— Agent 执行前的边界层（v0.3）
   guard verify [--log] [--anchor] [--anchor-file <文件>]  复算审计链，可选与锚点比对
   guard anchor [--log] [--anchor-file <文件>] [--to <外部文件>] [--note <说明>]
                                                         把链头哈希锚定到日志之外
+  guard doctor [--policy] [--settings] [--log] [--json]
+                                                        体检：策略能不能解析、钩子挂没挂、
+                                                        关键防护是否真生效、审计链完不完整
+                                                        退出码 0 全过 / 1 有警告 / 2 有缺口
   guard help
 
 约定：
@@ -646,6 +651,34 @@ function cmdAnchor(argv) {
   return 0;
 }
 
+function cmdDoctor(argv) {
+  const strArg = (name) => {
+    const value = argOf(argv, name);
+    return typeof value === 'string' ? value : undefined;
+  };
+  const report = runDoctor({
+    policyPath: strArg('policy'),
+    settingsPath: strArg('settings'),
+    logPath: strArg('log'),
+  });
+  if (hasFlag(argv, 'json')) {
+    const payload = {
+      level: report.level,
+      exitCode: report.exitCode,
+      paths: report.paths,
+      sections: report.sections.map((section) => ({
+        name: section.name,
+        items: section.items.map(({ policy, text, records, ...rest }) => rest),
+      })),
+      fixes: report.fixes.map((item) => item.fix),
+    };
+    console.log(JSON.stringify(payload, null, 2));
+  } else {
+    console.log(formatDoctor(report));
+  }
+  return report.exitCode;
+}
+
 export async function main(argv) {
   const command = argv[0] ?? 'help';
   switch (command) {
@@ -657,6 +690,7 @@ export async function main(argv) {
     case 'review': return cmdReview(argv.slice(1));
     case 'verify': return cmdVerify(argv);
     case 'anchor': return cmdAnchor(argv);
+    case 'doctor': return cmdDoctor(argv);
     case 'label': return cmdLabel(argv);
     case 'help':
     case '--help':
