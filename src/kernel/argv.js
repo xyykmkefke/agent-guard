@@ -49,6 +49,34 @@ const FLAG_ALIASES = {
   git: { '--force': '-f', '--recursive': '-r' },
 };
 
+// 远端 URL 不是路径参数：`curl` 带一个远端地址 里的斜杠不该让它变成
+// 「仓库外写入」——否则每条 curl 都会被拼进 cwd（`…/https:/example.com/data`），
+// 审计归因全指到 outside-repo-write，网络规则永远收不到流量。
+// 只认明确远端 scheme；`file:` 开头的地址仍按路径处理——它真的指向本地文件，不能因为带冒号就看漏。
+const REMOTE_URL = /^(?:https?|ftps?|wss?|ssh|git|sftp|rsync):\/\//i;
+
+export function isRemoteUrl(token) {
+  return REMOTE_URL.test(String(token ?? '').trim());
+}
+
+// 从一段 tokens 里抽出远端 URL 的主机名（去掉 scheme、userinfo、端口与路径）。
+// `--url=远端地址` 这种旗标赋值也要认，所以先按 `=` 切一次。
+export function collectRemoteHosts(tokens) {
+  const hosts = [];
+  for (const token of tokens ?? []) {
+    const text = String(token ?? '');
+    const candidates = text.includes('=') ? [text, text.slice(text.indexOf('=') + 1)] : [text];
+    for (const candidate of candidates) {
+      if (!isRemoteUrl(candidate)) continue;
+      const authority = candidate.replace(REMOTE_URL, '').split(/[/?#]/)[0] ?? '';
+      const host = authority.includes('@') ? authority.slice(authority.lastIndexOf('@') + 1) : authority;
+      const bare = host.split(':')[0].toLowerCase();
+      if (bare && !hosts.includes(bare)) hosts.push(bare);
+    }
+  }
+  return hosts;
+}
+
 export function baseName(value) {
   const text = String(value ?? '').replace(/\\/g, '/');
   const last = text.split('/').filter(Boolean).pop() ?? '';
@@ -146,6 +174,7 @@ function applyAliases(prog, flags, table = FLAG_ALIASES[prog] ?? {}) {
 
 function pathLike(token) {
   if (!token) return false;
+  if (isRemoteUrl(token)) return false;
   if (/^~(?=\/|\\)/.test(token)) return true;
   if (/^[A-Za-z]:[\\/]/.test(token)) return true;
   if (token.startsWith('/') || token.startsWith('./') || token.startsWith('../')) return true;
@@ -310,7 +339,11 @@ export function normalizeCommand(text) {
   };
   walk(text, 0);
   const paths = [];
+  const hosts = [];
   for (const segment of segments) {
+    for (const host of collectRemoteHosts(segment.tokens)) {
+      if (!hosts.includes(host)) hosts.push(host);
+    }
     const collected = collectPaths(segment.tokens, segment.rawFlagTokens ?? []);
     // `rm -rf build`（裸相对名）在 pathLike 眼里不像路径，但对删除类命令它就是路径参数。
     // 不补这一步，except_paths 会把工作区内的清理也当成「工作区外」拦掉。
@@ -321,7 +354,7 @@ export function normalizeCommand(text) {
     }
     for (const p of collected) if (!paths.includes(p)) paths.push(p);
   }
-  return { segments, paths, notes };
+  return { segments, paths, hosts, notes };
 }
 
 
@@ -329,3 +362,4 @@ export function normalizeSingleCommand(text) {
   const result = normalizeCommand(text);
   return result.segments[0] ?? null;
 }
+

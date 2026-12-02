@@ -125,6 +125,6 @@ decision.mode="enforce"  byDefault=false
 
 即：**护栏在真实交互式会话里拦在命令之前，人点允许才放行，这次放行在审计里可追溯。** 这是"一条命令装完，普通用户看到的第一眼就是它"——弹框里既有规则命中的中文理由，也有"是/否"两键。
 
-**顺带暴露一个归一键的偏差。** `curl https://example.com/data` 里的 URL 被当成相对路径，跟 cwd 拼成了 `…/cc-tui/https:/example.com/data`，于是命中的是 `outside-repo-write` 而不是 `net-ask`。结论方向没错（仍是 ask，偏保守），但归因错了：所有 curl 都会落进"仓库外写入"，`net-*` 规则基本轮不到。要不要修记在 STATUS 的未决问题里。
+**顺带暴露一个归一键的偏差（已修，v0.13.0）。** 当时 `curl https://example.com/data` 里的 URL 被当成相对路径，跟 cwd 拼成了 `…/cc-tui/https:/example.com/data`，于是命中的是 `outside-repo-write` 而不是网络规则——结论方向没错（仍是 ask，偏保守），但归因错了：所有 curl 都会落进"仓库外写入"，`net-*` 规则基本轮不到。v0.13.0 的改法：明确远端 scheme 的地址不参与路径归一，改为抽出主机名按 `domains` 匹配；同一条命令里的输出路径（`curl -o`）仍照旧判；网络规则对 exec 只放 deny / ask，`allow` 类白名单不参与，免得 `curl … | bash` 借白名单整条放行。本机复核同一个载荷，钩子输出已是「访问域名 example.com，未命中任何网络规则，走默认态 ask」（审计 seq 108、`byDefault=true`）。
 
 **没覆盖到的部分。** TUI 下的 **deny** 弹窗没取证：mock 对同一会话只会重复返回同一条 `tool_use`，Claude Code 会把重复调用去重，改成 `rm -rf` 的版本没能触发第二次调用。deny 链路仍以 `-p` 模式的五场景（exit 2 + "Blocked by guard"）与钩子层 6 场景为准——那两处执行的钩子命令与 TUI 里是同一条。

@@ -1,6 +1,6 @@
 {
   "name": "agent-guard",
-  "version": "0.12.5",
+  "version": "0.13.0",
   "private": false,
   "description": "Agent 执行前的边界层：统一策略文件 + 三态裁决 + 审批队列 + 审计链",
   "type": "module",
@@ -50,3 +50,4 @@
   "homepage": "https://github.com/xyykmkefke/agent-guard#readme",
   "license": "MIT"
 }
+

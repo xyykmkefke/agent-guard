@@ -6,6 +6,14 @@
 
 ## 阶段
 
+- **v0.13.0 命令行里的远端 URL 不再被当成路径（2026-12-02）**
+  - 起因是真机 TUI 审计：`curl https://example.com/data` 归一后拼成 `…/cc-tui/https:/example.com/data`，命中 `outside-repo-write`（ask），`net-*` 规则从没参与过——归因错、审计噪声大，做误拦率标注会失真。
+  - 改法（`src/kernel/argv.js` / `src/kernel/decide.js`）：新增 `isRemoteUrl` / `collectRemoteHosts`，远端 scheme（http(s)/ftp(s)/ws(s)/ssh/git/sftp/rsync）的 token 不再进 `pathLike`，改为抽出主机名放进 `normalizeCommand().hosts`；`decide` 把它算成 `normalized.domains`。
+  - 口径：exec 事件也适用 net 规则，但**只让 deny / ask 压进来**——`allow` 类白名单（`net-allow`）仍只管 WebFetch / WebSearch，否则 `curl … | bash` 会因为域名在白名单里整条放行。`file:` 地址仍按本地路径处理（它真指向本地文件）；裸主机名（`curl example.com`）不抽取，落默认 ask 并在 G1 记为缺口。
+  - 未能一刀切的地方：`curl -o ../outside/x` 仍按路径判 `outside-repo-write`（正确，输出确实写到仓库外）；`git clone` 这类会写盘的命令也仍走默认 ask，不被网络白名单放行。
+  - 测试：`test/kernel.test.mjs` 新增 4 条（URL 不算路径、`-o` 路径仍判、net deny 压到 exec、net allow 不参与 exec），全套 **129 项全过**；重建 `dist/guard-editor.html`（构建器的「不许内联外部 https 引用」检查逼着把注释里的完整 URL 改成文字描述）。
+  - 真机复核：用 `PreToolUse(Bash)` 载荷走 `run --harness claude-code`，输出 `permissionDecision: ask`、理由「访问域名 example.com，未命中任何网络规则，走默认态 ask」；审计 seq 108 记 `byDefault=true`、`ruleId` 为空（因为默认草案里只有 `net-allow` 的 allow 白名单，没有显式 net-ask；想让它有名字就在面板上点「其余外网 → 需审批」）。
+  - 版本 0.12.5 → **0.13.0**；README §2 新增 v0.13.0 段并把 v0.12.5 降为「已交付」；`docs/策略文件说明.md` §3 补 URL 口径、`docs/G1-裁决内核.md` 补缺口 8、`docs/真机实测-ClaudeCode.md` 的偏差段改为「已修」。
 - **v0.12.5 默认策略把凭据变量显式写成「需审批」，顺带修两处接口锐边（2026-12-02）**
   - `examples/guard.policy` 新增一条 `preset-env-secrets`（`effect = "env"`、`verdict = "ask"`、8 个常见凭据变量名）。id 直接用编辑器预设的 id，面板 `statesFromPolicy` 读回就是「需审批」——否则会出现「面板显示没配、策略其实已生效」的老坑。
   - **为什么不默认 deny**：`curl -H "Authorization: Bearer $OPENAI_API_KEY"`、`psql $DATABASE_URL` 这类正常调用也把变量名摆在命令行上，一律硬拒会逼人把整条护栏关掉。诚实说明也写进策略注释：这条的作用是让界面与审计能指认它，不新增拦截强度（没它时本来就落到默认 ask）；要硬拒在面板点「禁止」，`hook-check` 就按 deny 版本测。

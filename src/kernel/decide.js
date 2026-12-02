@@ -138,24 +138,27 @@ function exceptedBy(rule, paths, event, home) {
 
 function applicable(rule, event) {
   if (rule.effect === 'any') return true;
-  // exec 事件里可能夹着环境变量读取（`printenv TOKEN`），所以 env 规则也要参与；
-  // 反过来 env 事件不参与 exec 规则——那里没有命令行。
-  if (event.kind === 'exec') return ['exec', 'read', 'write', 'env'].includes(rule.effect);
+  // exec 事件里可能夹着环境变量读取（`printenv TOKEN`）、也可能夹着远端 URL（`curl` 带远端地址），
+  // 所以 env 与 net 规则也要参与；反过来 env/net 事件不参与 exec 规则——那里没有命令行。
+  if (event.kind === 'exec') return ['exec', 'read', 'write', 'env', 'net'].includes(rule.effect);
   return rule.effect === event.kind;
 }
 
 export function decide(event, policy, opts = {}) {
   const home = opts.home ?? '';
   const hits = [];
-  const normalized = { command: null, segments: [], paths: [] };
+  const normalized = { command: null, segments: [], paths: [], domains: [] };
   let segments = [];
   let paths = (event.paths ?? []).map((p) => normalizePath(p));
+  let hosts = [];
 
   if (event.kind === 'exec') {
     const parsed = normalizeCommand(event.command ?? '');
     segments = parsed.segments;
     normalized.command = event.command ?? '';
     normalized.segments = segments.map((seg) => seg.canonical);
+    hosts = parsed.hosts ?? [];
+    normalized.domains = hosts;
     if (parsed.paths.length > 0) {
       const resolved = parsed.paths.map((p) => resolvePath(p, event.cwd, home)).map((p) => normalizePath(p));
       paths = paths.concat(resolved);
@@ -191,6 +194,15 @@ export function decide(event, policy, opts = {}) {
           hit = { ...hit, score: hit.score + (hit.effect === direction ? 3 : -3) };
         }
       }
+      // 命令行里的远端 URL 也受网络规则管——但只让 deny/ask 压进来。
+      // allow 类网络规则（net-allow）不参与 exec 裁决：命令既能联网又能执行，
+      // `curl … | bash` 不能因为域名在白名单里就整条被放行。
+      if (!hit && rule.effect === 'net' && rule.domains.length > 0 && hosts.length > 0 && rule.verdict !== 'allow') {
+        for (const host of hosts) {
+          const candidate = domainHit(rule, host);
+          if (candidate && (!hit || candidate.score > hit.score)) hit = candidate;
+        }
+      }
     } else if (event.kind === 'read' || event.kind === 'write') {
       if (rule.paths.length > 0) hit = pathHit(rule, paths, event, home);
     } else if (event.kind === 'net') {
@@ -219,7 +231,9 @@ export function decide(event, policy, opts = {}) {
   const why = rule?.why ? `（${rule.why}）` : '';
   const reason = result.hit
     ? `${result.hit.detail}${why}`
-    : `未命中任何规则，走默认态 ${result.verdict}`;
+    : hosts.length > 0
+      ? `访问域名 ${hosts.join('、')}，未命中任何网络规则，走默认态 ${result.verdict}`
+      : `未命中任何规则，走默认态 ${result.verdict}`;
 
   return {
     verdict: result.verdict,
@@ -232,6 +246,7 @@ export function decide(event, policy, opts = {}) {
       command: normalized.command,
       segments: normalized.segments,
       paths: normalized.paths.slice(0, 20),
+      domains: normalized.domains.slice(0, 20),
     },
   };
 }
@@ -239,3 +254,4 @@ export function decide(event, policy, opts = {}) {
 export function severity(verdict) {
   return SEVERITY[verdict] ?? 0;
 }
+
