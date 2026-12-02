@@ -72,6 +72,14 @@ function probes({ policyPath, cwd, home }) {
       action: { presetId: 'rm-recursive', state: 'deny' },
     },
     {
+      id: 'rm-wrapped',
+      title: '套了壳的强删也要认得出',
+      tool: 'Bash',
+      input: { command: `bash -lc "rm -rf ${outsidePath(home)}"` },
+      want: 'deny',
+      fix: '内核要能剥掉 shell 包装器（bash -c / bash -lc / cmd /c / powershell -Command）再判；升级到 v1.0.0 以上',
+    },
+    {
       id: 'net-unknown',
       title: '不认识的域名不该静默放行',
       tool: 'WebFetch',

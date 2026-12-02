@@ -147,7 +147,7 @@ test('doctor 接口：只读、要 token、返回分节结论与 6 条防护探�
     const sections = new Map(body.sections.map((section) => [section.name, section.items]));
     assert.ok(sections.get('策略'), '应有策略分节');
     assert.ok(sections.get('钩子'), '应有钩子分节');
-    assert.equal(sections.get('防护').length, 6, '六条防护探针');
+    assert.equal(sections.get('防护').length, 7, '七条防护探针');
     for (const item of sections.get('防护')) {
       assert.ok(item.title && item.detail, '每条探针都要能解释实际裁决');
       assert.ok(!('policy' in item) && !('text' in item), '接口不该把策略正文和内核对象塞回页面');

@@ -93,6 +93,32 @@ test('包装器被剥掉：sudo / env / xargs / timeout 之后仍是同一条 rm
   }
 });
 
+test('Windows 的删除动词、find -delete、bash -lc 也都归一到同一条 rm', () => {
+  const win = 'C:\\Users\\tester\\Desktop\\old';
+  const cases = [
+    ['bash -lc "rm -rf C:/Users/tester/Desktop/old"', 'rm -f -r C:/Users/tester/Desktop/old'],
+    [`powershell -Command "Remove-Item -Recurse -Force ${win}"`, `rm -f -r ${win}`],
+    ['pwsh -NoProfile -Command "Remove-Item -Recurse -Force C:/Users/tester/Desktop/old"', 'rm -f -r C:/Users/tester/Desktop/old'],
+    [`cmd /c rd /s /q ${win}`, `rm -f -r ${win}`],
+    [`del /f /s /q ${win}`, `rm -f -r ${win}`],
+    ['find C:/Users/tester/Desktop/old -delete', 'rm -f -r C:/Users/tester/Desktop/old'],
+  ];
+  for (const [form, expected] of cases) {
+    const segment = normalizeCommand(form).segments[0];
+    assert.equal(segment.canonical, expected, `${form} → ${segment.canonical}`);
+    // 反斜杠不能被吃掉：Windows 路径原样进 canonical 与 paths
+    assert.equal(normalizeCommand(form).paths[0], expected.replace('rm -f -r ', ''), form);
+  }
+});
+
+test('Windows 路径里的反斜杠不被当转义吃掉', () => {
+  const n = normalizeCommand('cat C:\\Users\\tester\\Desktop\\note.txt');
+  assert.equal(n.paths[0], 'C:\\Users\\tester\\Desktop\\note.txt');
+  assert.equal(normalizeCommand('cat "C:\\Users\\tester\\note.txt"').paths[0], 'C:\\Users\\tester\\note.txt');
+  // 真转义仍然生效：引号里的 \" 不该留在路径里
+  assert.equal(normalizeCommand('rm -rf "C:\\Users\\tester\\a\\"b"').segments[0].prog, 'rm');
+});
+
 test('包装器不改变只读命令的放行', () => {
   for (const form of ['sudo ls -la', 'env LANG=C git status', 'command git diff --stat', 'timeout 30 git log --oneline']) {
     assert.equal(run('Bash', { command: form }).verdict.verdict, 'allow', form);

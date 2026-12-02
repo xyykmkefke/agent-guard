@@ -7,6 +7,19 @@ const SHELL_EXEC_FLAGS = new Set(['-c', '/c', '-command', '-cmd', '/k']);
 // 删除类命令：参数里没写分隔符的裸名（`rm -rf build`）也算路径参数。
 const RM_LIKE = new Set(['rm', 'rmdir', 'del', 'erase', 'rd', 'remove-item', 'ri']);
 
+// Windows 的删除动词归一成 rm：同一条 `rm -f -r` 规则要能管住它们。
+const DELETE_VERBS = new Map([
+  ['rmdir', 'rm'], ['del', 'rm'], ['erase', 'rm'], ['rd', 'rm'],
+  ['remove-item', 'rm'], ['ri', 'rm'],
+]);
+
+const DELETE_FLAG_ALIASES = {
+  '-force': '-f', '-recurse': '-r', '/s': '-r', '/q': '-f', '/f': '-f',
+};
+
+// 这些命令的 `/x` 是开关，不是路径（cmd 风格）。
+const MSDOS_FLAG_PROGS = new Set(['cmd', 'powershell', 'pwsh', 'rd', 'del', 'erase', 'rmdir', 'remove-item', 'ri']);
+
 // 包装器：真实命令藏在它们后面。不剥掉，`sudo rm -rf /` 就落不到 rm 的规则上（漏拦）。
 const WRAPPERS = new Set([
   'sudo', 'doas', 'env', 'nohup', 'time', 'command', 'exec',
@@ -80,12 +93,24 @@ export function tokenize(text) {
     const ch = src[i];
     if (quote) {
       if (ch === quote) { quote = null; continue; }
-      if (ch === '\\' && quote === '"') { cur += src[i + 1] ?? ''; i += 1; continue; }
+      // 双引号里只有 " \ $ ` 是真转义；C:\Users 这种反斜杠必须原样留下，否则 Windows 路径被吃掉。
+      if (ch === '\\' && quote === '"') {
+        const next = src[i + 1] ?? '';
+        if (next === '"' || next === '\\' || next === '$' || next === '`') { cur += next; i += 1; continue; }
+        cur += ch;
+        continue;
+      }
       cur += ch;
       continue;
     }
     if (ch === '"' || ch === "'") { quote = ch; started = true; continue; }
-    if (ch === '\\') { cur += src[i + 1] ?? ''; i += 1; started = true; continue; }
+    if (ch === '\\') {
+      const next = src[i + 1] ?? '';
+      if (next === ' ' || next === '\t' || next === '"' || next === "'" || next === '\\') { cur += next; i += 1; started = true; continue; }
+      cur += ch;
+      started = true;
+      continue;
+    }
     if (ch === ' ' || ch === '\t') { push(); continue; }
     cur += ch;
     started = true;
@@ -97,19 +122,19 @@ export function tokenize(text) {
 function isFlagToken(token, prog) {
   if (token.startsWith('--')) return token.length > 2;
   if (token.startsWith('-') && token.length > 1) return !/^-\d/.test(token);
-  if ((prog === 'cmd' || prog === 'powershell' || prog === 'pwsh') && token.startsWith('/') && token.length === 2) return true;
+  if (MSDOS_FLAG_PROGS.has(prog) && token.startsWith('/') && token.length === 2) return true;
   return false;
 }
 
+// 只拆短选项簇（`-rf`、`-lc`）。长选项（`-Recurse`、`-NoProfile`）拆了就变成一堆单字母，反而认不出。
 function expandCluster(token) {
   if (!token.startsWith('-') || token.startsWith('--') || token.length <= 2) return [token];
   const body = token.slice(1);
-  if (!/^[A-Za-z]+$/.test(body)) return [token];
+  if (!/^[a-z]{1,3}$/.test(body)) return [token];
   return body.split('').map((ch) => `-${ch}`);
 }
 
-function applyAliases(prog, flags) {
-  const table = FLAG_ALIASES[prog] ?? {};
+function applyAliases(prog, flags, table = FLAG_ALIASES[prog] ?? {}) {
   return flags.map((flag) => {
     const [name, value] = flag.split('=');
     const mapped = table[name] ?? table[name.toLowerCase()];
@@ -128,10 +153,11 @@ function pathLike(token) {
   return false;
 }
 
-function collectPaths(tokens) {
+function collectPaths(tokens, flagTokens = []) {
   const paths = [];
   for (let i = 0; i < tokens.length; i += 1) {
     const token = tokens[i];
+    if (flagTokens.includes(token)) continue;
     if (token === '>' || token === '>>' || token === '1>' || token === '2>') {
       const next = tokens[i + 1];
       if (next && pathLike(next)) { paths.push(next); i += 1; }
@@ -200,19 +226,33 @@ export function stripWrappers(tokens, notes = []) {
 }
 
 function normalizeSegmentTokens(tokens) {
-  const prog = baseName(tokens[0]);
+  let prog = baseName(tokens[0]);
   const rawFlags = [];
+  const rawFlagTokens = [];
   const args = [];
   for (const token of tokens.slice(1)) {
     if (isFlagToken(token, prog)) {
+      rawFlagTokens.push(token);
       for (const flag of expandCluster(token)) rawFlags.push(flag);
     } else {
       args.push(token);
     }
   }
-  const flags = applyAliases(prog, rawFlags);
+  // find … -delete 与 rm -rf 是同一件事（删匹配到的文件），归一到 rm 才能被同一条规则拦住。
+  if (prog === 'find' && rawFlags.some((flag) => flag.toLowerCase() === '-delete')) {
+    prog = 'rm';
+    const kept = rawFlags.filter((flag) => flag.toLowerCase() !== '-delete');
+    rawFlags.length = 0;
+    rawFlags.push(...kept, '-f', '-r');
+  }
+  const deleteVerb = DELETE_VERBS.get(prog.toLowerCase());
+  if (deleteVerb) prog = deleteVerb;
+  const table = deleteVerb
+    ? { ...(FLAG_ALIASES.rm ?? {}), ...DELETE_FLAG_ALIASES }
+    : (FLAG_ALIASES[prog] ?? {});
+  const flags = [...new Set(applyAliases(prog, rawFlags, table))];
   const canonical = [prog, ...flags.slice().sort(), ...args].join(' ');
-  return { prog, flags, args, canonical, tokens };
+  return { prog, flags, args, canonical, tokens, rawFlagTokens };
 }
 
 export function normalizeCommand(text) {
@@ -226,7 +266,12 @@ export function normalizeCommand(text) {
       for (let guard = 0; guard < 5 && tokens.length > 0; guard += 1) {
         const prog = baseName(tokens[0]);
         if (SHELLS.has(prog)) {
-          const idx = tokens.findIndex((token, i) => i > 0 && SHELL_EXEC_FLAGS.has(token.toLowerCase()));
+          const idx = tokens.findIndex((token, i) => {
+            if (i === 0) return false;
+            if (SHELL_EXEC_FLAGS.has(token.toLowerCase())) return true;
+            // `bash -lc "…"` 这种合并短开关也算 -c
+            return expandCluster(token).some((part) => SHELL_EXEC_FLAGS.has(part.toLowerCase()));
+          });
           if (idx > 0 && tokens.length > idx + 1) {
             const inner = tokens.slice(idx + 1).join(' ');
             notes.push(`解包 ${prog} ${tokens[idx]} 内联脚本`);
@@ -246,7 +291,7 @@ export function normalizeCommand(text) {
   walk(text, 0);
   const paths = [];
   for (const segment of segments) {
-    const collected = collectPaths(segment.tokens);
+    const collected = collectPaths(segment.tokens, segment.rawFlagTokens ?? []);
     // `rm -rf build`（裸相对名）在 pathLike 眼里不像路径，但对删除类命令它就是路径参数。
     // 不补这一步，except_paths 会把工作区内的清理也当成「工作区外」拦掉。
     if (RM_LIKE.has(baseName(segment.prog).toLowerCase())) {

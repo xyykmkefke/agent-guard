@@ -6,6 +6,16 @@
 
 ## 阶段
 
+- **v0.10.0 跨平台强删归一（2026-12-02）**
+  - 起因是拿 15 种写法做对抗探针，发现同一件事命运不同：`bash -lc "rm -rf …"`、`powershell -Command "Remove-Item -Recurse -Force …"`、`cmd /c rd /s /q …`、`find … -delete` 都只落到 `ask`，而同义的 `bash -c` / 裸 `rm -rf` 是 `deny`。
+  - 内核修三处：
+    1. `expandCluster` 只拆小写短开关簇（`-rf`、`-lc`），长选项不再被拆成单字母；shell 内联脚本识别 `-lc`。
+    2. Windows 删除动词 `del/erase/rd/rmdir/Remove-Item/ri` 归一成 `rm`，开关 `/s→-r`、`/q→-f`、`/f→-f`、`-Recurse→-r`、`-Force→-f`；`find … -delete` 也归一到 `rm -f -r`。flags 去重，避免 `-f -f -r`。
+    3. tokenizer 不再把 Windows 路径里的 `\` 当转义吃掉（双引号内只认 `\" \\ \$ \``），`C:\Users\x` 原样保留；`/s` 这类开关不再被当路径。
+  - 结果（examples 策略）：15 种写法里 12 种一律 `deny`；剩下 `python -c "shutil.rmtree(…)"` 与 `echo … | base64 -d | bash` 是"藏在解释器/管道里"，静态归一认不出，仍由默认 `ask` 兜底——这一条写进了文档，不装作能拦。
+  - doctor 增加第 7 条探针「套了壳的强删也要认得出」，界面文案与 README 同步；`docs/策略文件说明.md` 新增一张"写什么 → 归一成什么"对照表。
+  - 测试 118（+2：六种 Windows/包装器写法归一；Windows 反斜杠不被吃掉）。
+  - 本机 `guard doctor` 显示 7 条探针里 2 条 ✗，都是同一份旧策略造成的（`danger-exec` 只写了 `/tmp*`），在编辑器里点一次「递归强制删除 = 禁止」并保存即可同时消掉。
 - **v0.9.1 保存后自动复检 + 安装指引改成直连编辑器（2026-12-02）**
   - 页面按「保存到 guard.policy」成功后自动重跑一次体检：点缺口 → 按建议改好 → 保存，面板当场从 ✗ 变 ✓，不用再手动点。
   - `npm run setup` 的"下一步"改成优先 `npm run editor`（点完直接写真实策略、写前备份），单文件下载路径降为离线备选；并提示看顶部体检面板的 ✗ 项。
