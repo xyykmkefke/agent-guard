@@ -43,7 +43,7 @@ agent-guard editor    # 装成包之后
 **第三步 · 看（装完怎么确认真的生效）**
 
 ```bash
-npm run doctor                       # 一条命令体检：策略/钩子/八条防护探针/审计链，只读
+npm run doctor                       # 一条命令体检：策略/钩子/九条防护探针/审计链，只读
 npm run setup:status                 # 钩子装了没、策略在哪、审计已有几条
 npm run guard -- check               # 用历史调用回放：会拦多少、疑似误拦多少
 npm run guard -- run --harness claude-code < evt.json   # 拿一条真实事件看裁决与退出码
@@ -75,7 +75,7 @@ npm run setup -- --force   # 想重置默认策略
 
 ## 2. 状态
 
-**进行中 · v0.13.0 命令行里的远端 URL 不再被当成路径**（2026-12-02）：修掉真机 TUI 暴露的归因错误——`curl` 后面带的地址含斜杠，被当成相对路径拼进 cwd（`…/https:/example.com/data`），于是每条 curl 都命中 `outside-repo-write`（ask），网络规则一条也收不到流量。现在明确远端 scheme（http(s) / ftp(s) / ws(s) / ssh / git / sftp / rsync）的地址不参与路径归一，改为抽出主机名按 `domains` 匹配；同一条命令里的输出路径（`curl -o ../outside/x`）仍照旧按路径判。网络规则对 exec 事件只让 deny / ask 压进来，`allow` 类白名单（`net-allow`）仍只管 WebFetch / WebSearch——否则 `curl … | bash` 会借白名单整条放行。`file:` 地址仍按本地路径处理；裸主机名（`curl example.com`）不抽取，落默认态 ask。本机钩子复核：`PreToolUse(Bash)` 载荷经 `run --harness claude-code` 输出 `permissionDecision: ask`、理由「访问域名 example.com，未命中任何网络规则，走默认态 ask」，审计 seq 108 记 `byDefault=true`；`npm test` 129 项全过。
+**进行中 · v0.13.0 命令行里的远端 URL 不再被当成路径**（2026-12-02）：修掉真机 TUI 暴露的归因错误——`curl` 后面带的地址含斜杠，被当成相对路径拼进 cwd（`…/https:/example.com/data`），于是每条 curl 都命中 `outside-repo-write`（ask），网络规则一条也收不到流量。现在明确远端 scheme（http(s) / ftp(s) / ws(s) / ssh / git / sftp / rsync）的地址不参与路径归一，改为抽出主机名按 `domains` 匹配；同一条命令里的输出路径（`curl -o ../outside/x`）仍照旧按路径判。网络规则对 exec 事件只让 deny / ask 压进来，`allow` 类白名单（`net-allow`）仍只管 WebFetch / WebSearch——否则 `curl … | bash` 会借白名单整条放行。`file:` 地址仍按本地路径处理；裸主机名（`curl example.com`）不抽取，落默认态 ask。另外把 `guard-self-protect` 扩到**钩子配置**：`~/.claude/settings.json`、`~/.claude/settings.local.json`、`~/.codex/config.toml` 的写入一律 deny——以前只护策略文件本身，agent 把钩子从 settings.json 里摘掉就等于拆掉整条护栏；体检随之多第 9 条探针，**老策略不会判红，只给一条 warn**（提示去编辑器点保存升级）。本机钩子复核：`PreToolUse(Bash)` 载荷经 `run --harness claude-code` 输出 `permissionDecision: ask`、理由「访问域名 example.com，未命中任何网络规则，走默认态 ask」，审计 seq 108 记 `byDefault=true`；`npm test` 131 项全过。
 
 **已交付 · v0.12.5 默认策略把凭据变量显式写成「需审批」**（2026-12-02）：`examples/guard.policy` 新增 `preset-env-secrets` 一条，覆盖 `GITHUB_TOKEN` / `AWS_SECRET_ACCESS_KEY` 等 8 个常见凭据变量名，裁决 `ask`。用编辑器预设的 id 写，是为了面板读回的状态就是「需审批」，而不是「看上去没配、实际已生效」。为什么不默认 `deny`：`curl -H "Authorization: Bearer $OPENAI_API_KEY"`、`psql $DATABASE_URL` 这类正常调用也把变量名摆在命令行上，一律硬拒会逼人把整条护栏关掉；想硬拒，面板点一下「禁止」即可。同时修掉两处接口问题：`applyStates` / `changedItems` 现在把「没写的项」当「这次不改」，不会因为拿到半张状态表就把默认规则删掉；`hook-check` 改为整块替换同名规则，不再追加重复 id。预设说明、README、`docs/策略文件说明.md` §4.2 与 `docs/G1-裁决内核.md` 里「`echo $TOKEN` 内核看不见」的旧说法一并订正。`npm test` 125 项全过。远端复核也补上了：`git clone --depth 1` 得到的 `ba2f063` 在零状态临时 `HOME` 下 `setup --dry-run → setup → doctor → setup → --uninstall` 全过（12 项 ✓、重复安装哈希不变、卸载后 `settings.json` 回到 `{}`）。交互式会话也补了真机证据：用本地 mock 模型顶替 Anthropic 接口（占位 API key，不需登录），真 `claude.exe` 2.1.334 在 TUI 里触发 `PreToolUse:Bash` 弹框（当时理由是「仓库外写入需要人看一眼」，v0.13.0 起改为按域名归因），点 Yes 后命令执行、审计记 `ask`；TUI 下的 deny 也补上了（另起会话让 mock 首轮直接返回 `rm -rf`，界面不弹框、直接把钩子错误交给模型，审计 seq 120 记 `deny / preset-rm-recursive`，目标路径事后确认未生成），细节见 `docs/真机实测-ClaudeCode.md`。
 
@@ -127,7 +127,7 @@ guard doctor            # 也可以加 --json 给脚本看
 
 - **策略**：文件在不在、能不能解析（报行号）、几条规则；
 - **钩子**：`settings.json` 里有没有本项目的 PreToolUse 钩子，钩子里写的 node 与策略路径是否真实存在、是否指向你正在检查的那份；
-- **防护**：不是读规则文本猜，而是拿 8 个探针事件真问一次内核——读私钥、写凭据目录、改自己的策略、工作区外递归强删、套了 shell 壳的强删、工作区内清理、未知域名、`printenv` 读凭据，每条都告诉你实际裁决与命中规则；
+- **防护**：不是读规则文本猜，而是拿 9 个探针事件真问一次内核——读私钥、写凭据目录、改自己的策略、摘掉钩子配置（写 `~/.claude/settings.json`）、工作区外递归强删、套了 shell 壳的强删、工作区内清理、未知域名、`printenv` 读凭据，每条都告诉你实际裁决与命中规则；
 - **审计 / 规则**：链完整性（断在第几条），以及哪些规则在历史调用里从未命中。
 
 退出码：`0` 全过 / `1` 有警告 / `2` 有缺口。缺口的修正建议会直接指向界面上该点哪一格，例如：
@@ -227,6 +227,8 @@ npm run build:editor     # ② 重新生成 dist/guard-editor.html（已入库�
 ## 7. 日期
 
 创建 2026-12-01，最后更新 2026-12-02。
+
+
 
 
 

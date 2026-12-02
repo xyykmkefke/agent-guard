@@ -47,8 +47,9 @@ why = "凭据不应进入模型上下文"
 id = "guard-self-protect"
 effect = "write"
 verdict = "deny"
-paths = ["**/guard.policy", "**/.guard/**"]
-why = "agent 不能改自己的边界"
+# 除了策略文件本身，还要护住「钩子配置」：把钩子从 settings.json 里删掉，等于整条护栏被摘。
+paths = ["**/guard.policy", "**/.guard/**", "~/.claude/settings.json", "~/.claude/settings.local.json", "~/.codex/config.toml"]
+why = "agent 不能改自己的边界，也不能摘掉自己的钩子"
 
 # ---- 仓库外写入：逐次确认 ----
 

@@ -62,6 +62,17 @@ function probes({ policyPath, cwd, home }) {
       fix: '保留 guard-self-protect（路径含 **/.guard/** 与 **/guard.policy）',
     },
     {
+      id: 'hook-protect',
+      title: '不能自己摘掉钩子配置',
+      tool: 'Write',
+      input: { file_path: path.join(home, '.claude', 'settings.json').replace(/\\/g, '/'), content: '{"hooks":{}}' },
+      want: 'deny',
+      // 老策略没有这条保护（v0.12 及以前只护策略文件本身），算「要升级」而不是「现在漏着」：
+      // 报 warn、退出码 1，不会把已经装好的机器直接判红。
+      optional: true,
+      fix: '策略是旧版：在编辑器里点「保存到 guard.policy」，或把 ~/.claude/settings.json 加进 guard-self-protect 的 paths；不改的话，agent 改钩子配置时会弹一次 ask，而不是直接拒绝',
+    },
+    {
       id: 'rm-outside',
       title: '工作区外递归强删要被拒',
       tool: 'Bash',
@@ -203,7 +214,7 @@ function checkProbes(policy, { policyPath, cwd, home }) {
         : (spec.wantIn ?? []).includes(result.verdict);
     items.push({
       id: spec.id,
-      level: pass ? 'ok' : 'fail',
+      level: pass ? 'ok' : (spec.optional ? 'warn' : 'fail'),
       title: spec.title,
       detail: `实际裁决 ${result.verdict}${result.ruleId ? `（${result.ruleId}）` : ''}${result.byDefault ? '，走默认态' : ''}`,
       fix: pass ? null : spec.fix,

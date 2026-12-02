@@ -14,6 +14,10 @@
   - 测试：`test/kernel.test.mjs` 新增 4 条（URL 不算路径、`-o` 路径仍判、net deny 压到 exec、net allow 不参与 exec），全套 **129 项全过**；重建 `dist/guard-editor.html`（构建器的「不许内联外部 https 引用」检查逼着把注释里的完整 URL 改成文字描述）。
   - 真机复核：用 `PreToolUse(Bash)` 载荷走 `run --harness claude-code`，输出 `permissionDecision: ask`、理由「访问域名 example.com，未命中任何网络规则，走默认态 ask」；审计 seq 108 记 `byDefault=true`、`ruleId` 为空（因为默认草案里只有 `net-allow` 的 allow 白名单，没有显式 net-ask；想让它有名字就在面板上点「其余外网 → 需审批」）。
   - 版本 0.12.5 → **0.13.0**；README §2 新增 v0.13.0 段并把 v0.12.5 降为「已交付」；`docs/策略文件说明.md` §3 补 URL 口径、`docs/G1-裁决内核.md` 补缺口 8、`docs/真机实测-ClaudeCode.md` 的偏差段改为「已修」。
+  - **补自保护缺口**：`guard-self-protect` 原来只护 `**/guard.policy` 与 `**/.guard/**`，agent 改 `~/.claude/settings.json` 只落 `outside-repo-write` 的 ask——人点一下允许，钩子就被摘掉、整条护栏失效。现扩为 `["**/guard.policy", "**/.guard/**", "~/.claude/settings.json", "~/.claude/settings.local.json", "~/.codex/config.toml"]`，写入一律 deny；`why` 改为「不能改自己的边界，也不能摘掉自己的钩子」。
+  - 体检补第 9 条探针「不能自己摘掉钩子配置」：`Write ~/.claude/settings.json` 必须 deny。它带 `optional: true`——**老策略缺这条保护只报 warn（退出码 1）、不判缺口（2）**，因为那是「装好的机器还没升级策略」，不是「现在漏着」。doctor 的修复建议直接写「在编辑器里点保存，或把该路径加进 paths」。
+  - 测试：kernel 新增「改 settings.json / settings.local.json / codex config 都 deny，普通桌面文件仍是 ask」；doctor 新增「旧策略给 warn 且退出码 1」；`setup.test` 与 `editor-server.test` 的探针计数 8→9。全套 **131 项全过**。
+  - 本机现状：`~/.guard/guard.policy` 是旧版，`doctor` 现在退 **1** 并打印那条升级提示（不动用户策略文件，仍需人在编辑器点一次保存）。
 - **v0.12.5 默认策略把凭据变量显式写成「需审批」，顺带修两处接口锐边（2026-12-02）**
   - `examples/guard.policy` 新增一条 `preset-env-secrets`（`effect = "env"`、`verdict = "ask"`、8 个常见凭据变量名）。id 直接用编辑器预设的 id，面板 `statesFromPolicy` 读回就是「需审批」——否则会出现「面板显示没配、策略其实已生效」的老坑。
   - **为什么不默认 deny**：`curl -H "Authorization: Bearer $OPENAI_API_KEY"`、`psql $DATABASE_URL` 这类正常调用也把变量名摆在命令行上，一律硬拒会逼人把整条护栏关掉。诚实说明也写进策略注释：这条的作用是让界面与审计能指认它，不新增拦截强度（没它时本来就落到默认 ask）；要硬拒在面板点「禁止」，`hook-check` 就按 deny 版本测。

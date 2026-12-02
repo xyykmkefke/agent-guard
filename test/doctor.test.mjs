@@ -152,3 +152,17 @@ test('体检纯只读：跑完目录里没有新文件', () => {
   run(box);
   assert.deepEqual(fs.readdirSync(box.dir).sort(), before);
 });
+
+test('策略还是旧版（没保护钩子配置）时，体检给 warn 而不是判红', () => {
+  const box = sandbox();
+  const stale = example
+    .replace(', "~/.claude/settings.json", "~/.claude/settings.local.json", "~/.codex/config.toml"', '');
+  fs.writeFileSync(box.policyPath, stale, 'utf8');
+  const report = run(box);
+  assert.equal(report.exitCode, 1, '旧策略只该降级成警告，不该把装好的机器判成缺口');
+  const hook = report.sections.flatMap((section) => section.items).find((item) => item.id === 'hook-protect');
+  assert.ok(hook, '应该有「不能自己摘掉钩子配置」这条探针');
+  assert.equal(hook.level, 'warn');
+  assert.equal(hook.detail.includes('默认态') || hook.detail.includes('实际裁决'), true);
+  assert.match(hook.fix, /settings\.json/);
+});

@@ -319,3 +319,15 @@ test('allow 类网络规则不参与 exec 裁决：`curl | bash` 不会因为域
   assert.equal(net.verdict, 'allow', 'net 事件仍按白名单放行');
 });
 
+
+test('策略自指保护：改钩子配置（settings.json / codex config）也直接拒绝', () => {
+  for (const file of ['C:/Users/ASUS/.claude/settings.json', 'C:/Users/ASUS/.claude/settings.local.json', 'C:/Users/ASUS/.codex/config.toml']) {
+    const { verdict } = run('Write', { file_path: file, content: '{}' });
+    assert.equal(verdict.verdict, 'deny', `${file} 应该被拒，实际 ${verdict.verdict}`);
+    assert.equal(verdict.ruleId, 'guard-self-protect');
+  }
+  // 别的普通文件不能被这条规则连带：工作区外仍是「需审批」，不是「禁止」。
+  const outside = run('Write', { file_path: 'C:/Users/ASUS/Desktop/notes.txt', content: 'x' }).verdict;
+  assert.equal(outside.verdict, 'ask');
+  assert.equal(outside.ruleId, 'outside-repo-write');
+});
