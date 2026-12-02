@@ -1266,6 +1266,8 @@ async function savePolicy() {
       `已写入 ${result.rules} 条规则（${result.bytes} 字节）${result.backup ? `；旧版备份为 ${shortPath(result.backup)}` : '；这是第一份策略'}`,
       'ok',
     );
+    // 存完立刻用新策略重跑体检：这才是"配完就知道生不生效"。
+    runDoctorCheck();
   } catch (error) {
     renderPolicyErrors(error.payload?.errors ?? []);
     setSaveStatus(`未保存：${error.message}`, 'bad');

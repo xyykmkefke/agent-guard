@@ -202,9 +202,10 @@ function resolvePaths(argv) {
 function printNextSteps(paths) {
   console.log('');
   console.log('下一步：');
-  console.log(`  1) 打开可视化编辑器（双击即可，断网也能用）：`);
-  console.log(`     ${EDITOR_PATH}`);
-  console.log('  2) 在编辑器里点掉「这些目录可读、这些可改」，生成你自己的策略（保存到：' + paths.policy + '）');
+  console.log('  1) 打开可视化编辑器（推荐这个：点完直接写进真实策略，写前自动备份）：');
+  console.log('     npm run editor');
+  console.log(`     离线/不想起服务时，双击这个单文件也能点，但保存是下载：${EDITOR_PATH}`);
+  console.log(`  2) 在编辑器里点掉「这些目录可读、这些可改」，检查顶部「体检」面板的 ✗ 项，按「保存到 guard.policy」（${paths.policy}）`);
   console.log('  3) 重启 Claude Code 会话，钩子才会生效（Claude Code 只在启动时读 settings.json）');
   console.log('');
   console.log('先别急着拦。建议先只看几天：');

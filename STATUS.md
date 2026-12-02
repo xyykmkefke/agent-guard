@@ -6,6 +6,10 @@
 
 ## 阶段
 
+- **v0.9.1 保存后自动复检 + 安装指引改成直连编辑器（2026-12-02）**
+  - 页面按「保存到 guard.policy」成功后自动重跑一次体检：点缺口 → 按建议改好 → 保存，面板当场从 ✗ 变 ✓，不用再手动点。
+  - `npm run setup` 的"下一步"改成优先 `npm run editor`（点完直接写真实策略、写前备份），单文件下载路径降为离线备选；并提示看顶部体检面板的 ✗ 项。
+  - 测试 116 全过；构建产物已重建。
 - **v0.9.0 钩子 matcher 覆盖到多行编辑（2026-12-02）**
   - doctor 新增 matcher 覆盖检查：把 matcher 当正则，逐个测 Claude Code 的工具名，漏一个就点名。**在这台机器上抓到了真问题**——旧 matcher 缺 `MultiEdit` / `NotebookEdit`，也就是说走这两个工具的编辑从来没进过 guard。
   - `MATCHER` 扩成 `Bash|Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep|WebFetch|WebSearch|mcp__.*`；`examples/claude-code-settings.json`、README、`docs/G0` 同步。
