@@ -7,6 +7,18 @@ import { resolvePath } from './event.js';
 const SEVERITY = { deny: 3, ask: 2, allow: 1 };
 const COMMAND_CACHE = new Map();
 
+// exec 事件只有一条命令行，读还是写要靠猜：这些程序明显会改文件，其余按读处理。
+// 猜错时保守方向不变（deny/ask 照样生效），只影响报出来的规则名与同分时的优先级。
+const WRITE_VERBS = new Set(['rm', 'rmdir', 'mv', 'cp', 'tee', 'touch', 'mkdir', 'chmod', 'chown', 'dd', 'ln', 'truncate', 'install']);
+
+function execDirection(segments, command) {
+  const progs = segments.map((seg) => baseName(seg.prog).toLowerCase());
+  if (progs.some((prog) => WRITE_VERBS.has(prog))) return 'write';
+  // `2>&1` 不算写；`> 文件`、`>> 文件` 算
+  if (/(^|\s)([12])?>>?\s*[^\s&|]/.test(String(command ?? ''))) return 'write';
+  return 'read';
+}
+
 function expandPattern(pattern, event, home) {
   let text = toSlashes(pattern).trim();
   const cwd = toSlashes(event.cwd ?? '');
@@ -150,6 +162,7 @@ export function decide(event, policy, opts = {}) {
     }
   }
   normalized.paths = paths;
+  const direction = event.kind === 'exec' ? execDirection(segments, event.command) : null;
 
   for (const rule of policy.rules ?? []) {
     if (!applicable(rule, event)) continue;
@@ -159,17 +172,24 @@ export function decide(event, policy, opts = {}) {
         hit = commandHit(rule, segments);
         if (hit && exceptedBy(rule, paths, event, home)) hit = null;
       }
-      // `printenv TOKEN` / `env TOKEN` 这类显式读取，变量名就在命令行上，归一到 env 规则里比。
-      // `echo $TOKEN` 走 shell 展开，命令里只剩变量名本身，内核不能假装看见——那种情况不匹配。
+      // `printenv TOKEN` / `env TOKEN` 的变量名在参数里；`echo $TOKEN` 这类 shell 展开也带名字——
+      // 值看不见，但"这个命令把凭据变量写进了输出"这件事在命令行上是明明白白的。
       if (!hit && rule.env.length > 0) {
         const names = segments
-          .filter((seg) => ['printenv', 'env'].includes(baseName(seg.prog).toLowerCase()))
-          .flatMap((seg) => seg.args)
+          .filter((seg) => ['printenv', 'env'].includes(baseName(seg.prog).toLowerCase()) || seg.args.some((arg) => /^\$(?:\{)?[A-Za-z_][A-Za-z0-9_]*(?:\})?$/.test(arg)))
+          .flatMap((seg) => seg.args.map((arg) => {
+            const variable = /^\$(?:\{)?([A-Za-z_][A-Za-z0-9_]*)(?:\})?$/.exec(arg);
+            return variable ? variable[1] : arg;
+          }))
           .filter((arg) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(arg));
         if (names.length > 0) hit = envHit(rule, names);
       }
       if (!hit && (rule.effect === 'read' || rule.effect === 'write' || rule.effect === 'any')) {
         if (!(rule.verdict === 'allow')) hit = pathHit(rule, paths, event, home);
+        // 方向对得上的规则加一点权重：`ls ~/.ssh` 该报 secret-read，而不是 secret-write。
+        if (hit && (hit.effect === 'read' || hit.effect === 'write')) {
+          hit = { ...hit, score: hit.score + (hit.effect === direction ? 3 : -3) };
+        }
       }
     } else if (event.kind === 'read' || event.kind === 'write') {
       if (rule.paths.length > 0) hit = pathHit(rule, paths, event, home);

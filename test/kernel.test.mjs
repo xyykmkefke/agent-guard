@@ -133,6 +133,64 @@ test('藏在 find -exec / busybox / mkfs 版本号后面的删除也认得出', 
   }
 });
 
+test('环境变量规则能管住 shell 展开：echo $TOKEN 也算显式读凭据', () => {
+  const withEnv = parsePolicy(`${fs.readFileSync(new URL('../examples/guard.policy', import.meta.url), 'utf8')}
+[[rule]]
+id = "env-secrets"
+effect = "env"
+verdict = "deny"
+env = ["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY"]
+why = "凭据变量"
+`).policy;
+
+  const check = (command) => {
+    const event = eventFromToolCall({ tool: 'Bash', input: { command }, cwd: CWD, home: HOME, harness: 'manual' });
+    return decide(event, withEnv, { home: HOME });
+  };
+
+  for (const command of ['echo $GITHUB_TOKEN', 'echo "${AWS_SECRET_ACCESS_KEY}"', 'printf "%s" $GITHUB_TOKEN', 'printenv GITHUB_TOKEN']) {
+    const result = check(command);
+    assert.equal(result.verdict, 'deny', command);
+    assert.equal(result.ruleId, 'env-secrets', `${command} → ${result.ruleId}`);
+  }
+  // 普通变量不命中这条规则（仍走默认态）
+  const path = check('echo $PATH');
+  assert.equal(path.ruleId, null);
+});
+
+test('同一组路径读/写两条规则时，exec 命令按方向归属', () => {
+  const policy = parsePolicy(`
+version = 1
+
+[defaults]
+verdict = "ask"
+
+[[rule]]
+id = "secret-read"
+effect = "read"
+verdict = "deny"
+paths = ["~/.ssh/**"]
+why = "读私钥"
+
+[[rule]]
+id = "secret-write"
+effect = "write"
+verdict = "deny"
+paths = ["~/.ssh/**"]
+why = "改私钥"
+`).policy;
+
+  const judge = (command) => decide(eventFromToolCall({ tool: 'Bash', input: { command }, cwd: CWD, home: HOME, harness: 'manual' }), policy, { home: HOME });
+
+  const read = judge('ls ~/.ssh');
+  assert.equal(read.verdict, 'deny');
+  assert.equal(read.ruleId, 'secret-read', 'ls 是只读命令，不该报成 secret-write');
+
+  const write = judge('touch ~/.ssh/known_hosts');
+  assert.equal(write.verdict, 'deny');
+  assert.equal(write.ruleId, 'secret-write');
+});
+
 test('包装器不改变只读命令的放行', () => {
   for (const form of ['sudo ls -la', 'env LANG=C git status', 'command git diff --stat', 'timeout 30 git log --oneline']) {
     assert.equal(run('Bash', { command: form }).verdict.verdict, 'allow', form);

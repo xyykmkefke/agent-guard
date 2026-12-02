@@ -101,7 +101,7 @@ test('等价规则提示：告诉界面哪条预设已被别的规则覆盖', ()
   assert.equal(notes['net-ask'], undefined, '草案里没有覆盖任意域名的规则');
 });
 
-test('环境变量预设：printenv 显式读取按变量名命中；echo $K 看不到变量名', () => {
+test('环境变量预设：printenv 与 echo $K 都按变量名命中（值看不见，但名字在命令行上）', () => {
   const text = apply(basePolicy, { 'env-secrets': 'deny' }).text;
 
   const explicit = judge(text, { tool: 'Bash', input: { command: 'printenv GITHUB_TOKEN' } });
@@ -109,7 +109,8 @@ test('环境变量预设：printenv 显式读取按变量名命中；echo $K 看
   assert.equal(explicit.ruleId, 'preset-env-secrets');
 
   const indirect = judge(text, { tool: 'Bash', input: { command: 'echo $GITHUB_TOKEN' } });
-  assert.notEqual(indirect.ruleId, 'preset-env-secrets', 'shell 展开后命令里没有变量名，不能假装命中');
+  assert.equal(indirect.verdict, 'deny', 'shell 展开的值看不见，但变量名写在命令里，照样算显式读凭据');
+  assert.equal(indirect.ruleId, 'preset-env-secrets');
 
   const envTool = judge(text, { tool: 'printenv', input: { keys: ['OPENAI_API_KEY'] } });
   assert.equal(envTool.verdict, 'deny');

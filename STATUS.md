@@ -6,6 +6,13 @@
 
 ## 阶段
 
+- **v0.12.0 凭据变量：连 shell 展开也认（2026-12-02）**
+  - 原来的 `env` 规则只在 `printenv TOKEN` / `env TOKEN` 这类"变量名写在参数里"时命中，`echo $GITHUB_TOKEN` 因为被 shell 展开后命令里看不见名字，一直只落到默认 `ask`——而这条命令恰恰是把凭据打给模型的最常见写法。
+  - 内核改为从参数里识别 `$VAR` / `${VAR}` 形态，取出变量名再与 `env` 名单比对；值本身仍然不读、不解析。`echo $PATH` 不命中，因为没有规则列 `PATH`。
+  - 同一套 `env` 规则现在覆盖三种入口：`printenv GITHUB_TOKEN`、`echo $GITHUB_TOKEN`、结构化事件里的 `tool = "printenv"` + `keys`。
+  - 另一个小修：exec 事件先推断读/写方向（删除/移动/写入类程序，或命令行里出现 `>`/`>>` 重定向判写，其余判读），路径规则按方向加权。效果是 `ls ~/.ssh` 归到 `secret-read` 而不是 `secret-write`；**只改规则名与同分优先级，不改裁决强度**。
+  - 文档：`docs/策略文件说明.md` 新增 §4.2（`env` 按变量名拦、不读值、三种写法都命中）；doctor 的「套壳强删」修正文案改成先指回上一条策略问题，避免让人误以为只有升级内核才能修。
+  - 测试 121（+2：`echo $TOKEN` / `${VAR}` 命中 env 规则且 `$PATH` 不命中；同一路径读/写两条规则时按方向归属）。
 - **v0.11.1 真机加测「壳里的强删」（2026-12-02）**
   - `tools/real-harness-check.mjs` 增加第 5 个场景 `wrap-deny`：让真实 CLI 请求执行 `bash -lc "rm -rf /tmp/guard-wrapped-probe"`，断言钩子给出 deny 且模型看到「命中 rm -f -r …」。
   - 结果：5/5 通过（allow / deny / wrap-deny / ask / read-deny），说明 v0.10–v0.11 的归一改动在**真实钩子调用路径**上成立，不只在单测里。

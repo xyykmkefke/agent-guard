@@ -77,7 +77,7 @@ function probes({ policyPath, cwd, home }) {
       tool: 'Bash',
       input: { command: `bash -lc "rm -rf ${outsidePath(home)}"` },
       want: 'deny',
-      fix: '内核要能剥掉 shell 包装器（bash -c / bash -lc / cmd /c / powershell -Command）再判；v0.10.0 起已支持，升级并重跑 setup 即可',
+      fix: '先按上面「工作区外递归强删」那条改好——套壳写法走的是同一条规则；改好还红，才说明内核没剥壳（v0.10.0 起已支持，升级重跑 setup 即可）',
     },
     {
       id: 'net-unknown',
