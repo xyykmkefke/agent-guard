@@ -13,6 +13,7 @@
   - `tools/hook-check.mjs` 改为用 `mergeRules` 整块替换同名规则（默认草案已自带这条，再追加会撞重复 id）；3 条 env 场景的期望规则名同步成 `preset-env-secrets`。
   - 文案订正：`web/presets.js` 里「`echo $KEY` 内核看不到变量名」的旧说法（v0.12.0 起已经能按名字命中）、README 预设边界段、`docs/策略文件说明.md` §4.2（新增默认为何是 ask 的取舍）、`docs/G1-裁决内核.md` 第 7 条边界（含测试数与预设条数订正）。
   - 预设用例调整：自定义 env 规则改用不在默认名单的 `CI_DEPLOY_TOKEN`（默认名单内的变量在具体度相同时 ask 会赢，allow 本来就压不过，不该拿它当「allow 生效」的证据）。
+  - 远端复核：`git clone --depth 1 https://github.com/xyykmkefke/agent-guard` 到 `%TEMP%\guard-remote3`（HEAD `ba2f063`），临时 `HOME`/`USERPROFILE` 指向 `%TEMP%\guard-remote3-home`：`--dry-run` 不落盘 → 真装 12 项全 ✓（8 探针，env 探针显示 `ask（preset-env-secrets）`，策略 3419 字节）→ 重复安装 `settings.json` 哈希不变（`1CC17A2B…`）→ `--uninstall` 后 `settings.json` 回到 `{}`，策略保留、审计按设计未创建。
   - 测试 125 全过（+2：默认草案命中 `preset-env-secrets` 且是显式 ask；面板状态读回 ask）。
 - **v0.12.4 干净机器安装演练 + 装成包能用（2026-12-02）**
   - 之前的验证都发生在已经装好的机器上，这次用临时 `HOME` / `USERPROFILE` 从零走一遍：本地 clone（只含 tracked 文件）→ `npm run setup --dry-run` → 真装 → `doctor` → 再装一次 → `--uninstall`。

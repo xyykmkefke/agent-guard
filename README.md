@@ -75,7 +75,7 @@ npm run setup -- --force   # 想重置默认策略
 
 ## 2. 状态
 
-**进行中 · v0.12.5 默认策略把凭据变量显式写成「需审批」**（2026-12-02）：`examples/guard.policy` 新增 `preset-env-secrets` 一条，覆盖 `GITHUB_TOKEN` / `AWS_SECRET_ACCESS_KEY` 等 8 个常见凭据变量名，裁决 `ask`。用编辑器预设的 id 写，是为了面板读回的状态就是「需审批」，而不是「看上去没配、实际已生效」。为什么不默认 `deny`：`curl -H "Authorization: Bearer $OPENAI_API_KEY"`、`psql $DATABASE_URL` 这类正常调用也把变量名摆在命令行上，一律硬拒会逼人把整条护栏关掉；想硬拒，面板点一下「禁止」即可。同时修掉两处接口问题：`applyStates` / `changedItems` 现在把「没写的项」当「这次不改」，不会因为拿到半张状态表就把默认规则删掉；`hook-check` 改为整块替换同名规则，不再追加重复 id。预设说明、README、`docs/策略文件说明.md` §4.2 与 `docs/G1-裁决内核.md` 里「`echo $TOKEN` 内核看不见」的旧说法一并订正。`npm test` 125 项全过。
+**进行中 · v0.12.5 默认策略把凭据变量显式写成「需审批」**（2026-12-02）：`examples/guard.policy` 新增 `preset-env-secrets` 一条，覆盖 `GITHUB_TOKEN` / `AWS_SECRET_ACCESS_KEY` 等 8 个常见凭据变量名，裁决 `ask`。用编辑器预设的 id 写，是为了面板读回的状态就是「需审批」，而不是「看上去没配、实际已生效」。为什么不默认 `deny`：`curl -H "Authorization: Bearer $OPENAI_API_KEY"`、`psql $DATABASE_URL` 这类正常调用也把变量名摆在命令行上，一律硬拒会逼人把整条护栏关掉；想硬拒，面板点一下「禁止」即可。同时修掉两处接口问题：`applyStates` / `changedItems` 现在把「没写的项」当「这次不改」，不会因为拿到半张状态表就把默认规则删掉；`hook-check` 改为整块替换同名规则，不再追加重复 id。预设说明、README、`docs/策略文件说明.md` §4.2 与 `docs/G1-裁决内核.md` 里「`echo $TOKEN` 内核看不见」的旧说法一并订正。`npm test` 125 项全过。远端复核也补上了：`git clone --depth 1` 得到的 `ba2f063` 在零状态临时 `HOME` 下 `setup --dry-run → setup → doctor → setup → --uninstall` 全过（12 项 ✓、重复安装哈希不变、卸载后 `settings.json` 回到 `{}`）。
 
 **已交付 · v0.12.4 干净机器安装演练 + 装成包能用**（2026-12-02）：用临时 `HOME` 从零跑过一遍「clone → `setup` → `doctor` → 再 `setup` → `uninstall`」，装完 12 项全过、重复跑 `settings.json` 哈希不变、卸载只摘自己的钩子；抓到并修掉装完结论里写死的「六条防护探针」（现在按 doctor 实际条数生成）。另外把 tarball 装进干净项目、再装到临时全局前缀，验证 `agent-guard setup/editor/check/doctor` 都能用；发现装成包后提示语仍在教人敲 `npm run editor` / `npm run guard`，已按布局自动换成 `agent-guard …`，doctor 的修复建议同时给出两种写法。安装两条路见 §0。
 
