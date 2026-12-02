@@ -77,7 +77,7 @@ function probes({ policyPath, cwd, home }) {
       tool: 'Bash',
       input: { command: `bash -lc "rm -rf ${outsidePath(home)}"` },
       want: 'deny',
-      fix: '内核要能剥掉 shell 包装器（bash -c / bash -lc / cmd /c / powershell -Command）再判；升级到 v1.0.0 以上',
+      fix: '内核要能剥掉 shell 包装器（bash -c / bash -lc / cmd /c / powershell -Command）再判；v0.10.0 起已支持，升级并重跑 setup 即可',
     },
     {
       id: 'net-unknown',
