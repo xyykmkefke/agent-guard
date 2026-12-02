@@ -156,7 +156,7 @@ export function createServer({ policyPath = DEFAULT_POLICY, auditPath = DEFAULT_
             name: section.name,
             items: section.items.map(({ policy, text, records, ...rest }) => rest),
           })),
-          fixes: report.fixes.map((item) => ({ level: item.level, title: item.title, fix: item.fix })),
+          fixes: report.fixes.map((item) => ({ level: item.level, title: item.title, fix: item.fix, action: item.action ?? null })),
         });
       }
 

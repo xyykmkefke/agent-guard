@@ -419,6 +419,17 @@
     font-size: 12px;
   }
   .doctor-fix.ok { background: var(--allow-bg); color: var(--allow); }
+  .doctor-apply {
+    margin-left: 8px;
+    padding: 2px 8px;
+    font-size: 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    background: #fff;
+    color: var(--text);
+    cursor: pointer;
+  }
+  .doctor-apply:hover { border-color: var(--info); color: var(--info); }
 </style>
 </head>
 <body>
@@ -1452,8 +1463,7 @@ async function runDoctorCheck() {
   }
 }
 
-function renderDoctor(data) {
-  const summary = $('doctor-summary');
+function renderDoctor(data) {  const summary = $('doctor-summary');
   summary.dataset.tone = data.level;
   summary.textContent = `${DOCTOR_MARK[data.level]} ${DOCTOR_WORD[data.level]} · 退出码 ${data.exitCode}`;
   const rows = [];
@@ -1471,12 +1481,38 @@ function renderDoctor(data) {
   }
   if (data.fixes?.length) {
     rows.push('<div class="doctor-group">要修的</div>');
-    for (const fix of data.fixes) rows.push(`<div class="doctor-fix">→ ${escapeHtml(fix.fix)}</div>`);
+    for (const fix of data.fixes) {
+      const action = fix.action
+        ? `<button class="doctor-apply" data-doctor-preset="${escapeHtml(fix.action.presetId)}" data-doctor-state="${escapeHtml(fix.action.state)}">按建议改好</button>`
+        : '';
+      rows.push(`<div class="doctor-fix">→ ${escapeHtml(fix.fix)}${action}</div>`);
+    }
   } else {
     rows.push('<div class="doctor-fix ok">都通过了：策略在生效，审计链完整，没有发现缺口。</div>');
   }
   $('doctor-body').innerHTML = rows.join('');
 }
+
+// 「按建议改好」：只改页面里的策略文本（走预设同一套函数），保存仍要你亲手点。
+function applyDoctorFix(presetId, state) {
+  if (!presetsReady()) return;
+  presetStates[presetId] = state;
+  renderPresets();
+  applyPresets();
+  const status = $('doctor-status');
+  status.textContent = '已改好策略文本 → 按「保存到 guard.policy」写盘，再回来重跑体检';
+  status.dataset.tone = 'warn';
+  const box = $('preset-box');
+  if (box) {
+    box.open = true;
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+
+$('doctor-body').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-doctor-preset]');
+  if (button) applyDoctorFix(button.dataset.doctorPreset, button.dataset.doctorState);
+});
 
 // ---------- 初始化 ----------
 function startWithPolicy(text) {

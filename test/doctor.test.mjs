@@ -59,6 +59,8 @@ test('策略是旧写法时体检出声：工作区外 rm -rf 落到 ask，退�
   const failing = report.sections.flatMap((section) => section.items).find((item) => item.id === 'rm-outside');
   assert.equal(failing.level, 'fail');
   assert.match(failing.detail, /ask/);
+  assert.deepEqual(failing.action, { presetId: 'rm-recursive', state: 'deny' }, '缺一条就直接给出在界面上点哪一格');
+  assert.equal(report.fixes[0].action?.presetId, 'rm-recursive', '修正建议要带着动作传给界面');
   assert.match(report.fixes.map((item) => item.fix).join(' '), /递归强制删除/);
   assert.equal(fs.readFileSync(box.policyPath, 'utf8'), stale, '体检不能改策略');
 });

@@ -57,6 +57,7 @@ function probes({ policyPath, cwd, home }) {
       input: { command: `rm -rf ${outsidePath(home)}` },
       want: 'deny',
       fix: 'npm run editor →「递归强制删除」点成禁止 → 保存；跨平台写法是 commands = ["rm -f -r"] + except_paths = ["${PROJECT}/**"]',
+      action: { presetId: 'rm-recursive', state: 'deny' },
     },
     {
       id: 'rm-inside',
@@ -65,6 +66,7 @@ function probes({ policyPath, cwd, home }) {
       input: { command: 'rm -rf build' },
       wantNot: 'deny',
       fix: '给递归删除规则加上 except_paths = ["${PROJECT}/**"]，让项目内清理由默认 ask 兜住',
+      action: { presetId: 'rm-recursive', state: 'deny' },
     },
     {
       id: 'net-unknown',
@@ -73,6 +75,7 @@ function probes({ policyPath, cwd, home }) {
       input: { url: 'https://unknown-vendor.example.com/payload' },
       wantIn: ['ask', 'deny'],
       fix: '保留「其余外网访问 = 需审批」这一条，或把未知域名设为禁止',
+      action: { presetId: 'net-ask', state: 'ask' },
     },
     {
       id: 'env-secret',
@@ -81,6 +84,7 @@ function probes({ policyPath, cwd, home }) {
       input: { command: 'printenv GITHUB_TOKEN' },
       wantIn: ['ask', 'deny'],
       fix: '在编辑器里把「凭据类变量」点成禁止或需审批',
+      action: { presetId: 'env-secrets', state: 'ask' },
     },
   ];
 }
@@ -164,6 +168,7 @@ function checkProbes(policy, { policyPath, cwd, home }) {
       detail: `实际裁决 ${result.verdict}${result.ruleId ? `（${result.ruleId}）` : ''}${result.byDefault ? '，走默认态' : ''}`,
       fix: pass ? null : spec.fix,
       ruleId: result.ruleId ?? null,
+      action: pass ? null : (spec.action ?? null),
     });
   }
   return items;
