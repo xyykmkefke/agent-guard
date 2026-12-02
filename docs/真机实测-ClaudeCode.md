@@ -67,7 +67,7 @@ except_paths = ["${PROJECT}/**"]  # 工作区内部除外
 ## 这次没覆盖的
 
 - **模型层的绕过**：mock 只会照脚本调工具，真实模型会不会换个写法把危险命令拆开、绕开归一，这套测不出来。那仍然需要一次真人会话（或一条真实 API key）。
-- **交互式弹框**：`-p` 只验证了"没人确认时被拦"，没有验证 TUI 里 ask 弹框长什么样、用户点"允许"之后是否继续。
+- **交互式弹框**：`-p` 只验证了"没人确认时被拦"；TUI 里的 ask 弹框与"点允许后是否继续"已在 2026-12-02 补测（见文末「交互式 TUI 实测」），用 mock 模型 + 占位 API key，不需要登录账号。
 - **Codex**：本机没有可用 Codex，`~/.codex/config.toml` 只有 `notify`，仍只能是 record-only。
 
 ## 补测：钩子层（`npm run test:hook`）
@@ -89,3 +89,42 @@ v0.12 的 env 规则与读/写方向没法塞进上面那五个 CLI 场景——
 | write-file | `touch ~/.ssh/known_hosts` | exit 2，`secret-write` |
 
 6/6 通过。它证明的是"钩子协议 + 策略 + 归一 + 审计"这条链，不含 CLI 的权限引擎重新裁决；CLI 那一层仍以五场景为准。
+
+## 交互式 TUI 实测（2026-12-02 补测）
+
+之前 TUI 测不了，是因为 PiP 虚拟桌面空密码（`LogonUserW` 报 1327），主桌面接管又丢过控制权。换一条路：**不登录账号，用本地 mock 模型冒充 Anthropic 接口**，让真的 `claude.exe` 跑起来——钩子、权限引擎、弹框、工具执行都是真的，只有"模型下一步说什么"是假的。
+
+运行环境（cwd `%TEMP%\cc-tui`，Windows Terminal / PowerShell 5.1）：
+
+| 项 | 值 |
+| --- | --- |
+| CLI | `claude.exe` 2.1.334（`%TEMP%\cc-probe\node_modules\@anthropic-ai\claude-code\bin`） |
+| `ANTHROPIC_BASE_URL` | `http://127.0.0.1:8799`（`%TEMP%\cc-mock\server.mjs`） |
+| `ANTHROPIC_API_KEY` | `sk-ant-mock-key`（占位值） |
+| `ANTHROPIC_AUTH_TOKEN` | `mock-token`（**必须**，缺了会去连真站、拿到 403） |
+| `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` | `1` |
+
+首启引导：主题选择 →「Detected a custom API key … use this API key?」选 Yes → 安全提示 →「Do you trust this folder?」选 Yes，进会话，权限模式 auto。全程没有 OAuth、没有浏览器。
+
+**ask 链路（已取证）。** mock 返回一个 `Bash("curl https://example.com/data")`，TUI 弹出：
+
+```
+Hook PreToolUse:Bash requires confirmation for this command:
+  …（仓库外写入需要人看一眼）…
+  Do you want to proceed?
+  1. Yes   2. No
+```
+
+按 `1` 回车后命令**真的执行**（curl 拿到 577 字节），模型回合继续，界面显示 `mock follow-up done`。审计链同步落一条：
+
+```
+seq 107  harness=claude-code  session=4bcaf4b6-…  verdict=ask
+command="curl https://example.com/data"  ruleId="outside-repo-write"
+decision.mode="enforce"  byDefault=false
+```
+
+即：**护栏在真实交互式会话里拦在命令之前，人点允许才放行，这次放行在审计里可追溯。** 这是"一条命令装完，普通用户看到的第一眼就是它"——弹框里既有规则命中的中文理由，也有"是/否"两键。
+
+**顺带暴露一个归一键的偏差。** `curl https://example.com/data` 里的 URL 被当成相对路径，跟 cwd 拼成了 `…/cc-tui/https:/example.com/data`，于是命中的是 `outside-repo-write` 而不是 `net-ask`。结论方向没错（仍是 ask，偏保守），但归因错了：所有 curl 都会落进"仓库外写入"，`net-*` 规则基本轮不到。要不要修记在 STATUS 的未决问题里。
+
+**没覆盖到的部分。** TUI 下的 **deny** 弹窗没取证：mock 对同一会话只会重复返回同一条 `tool_use`，Claude Code 会把重复调用去重，改成 `rm -rf` 的版本没能触发第二次调用。deny 链路仍以 `-p` 模式的五场景（exit 2 + "Blocked by guard"）与钩子层 6 场景为准——那两处执行的钩子命令与 TUI 里是同一条。
