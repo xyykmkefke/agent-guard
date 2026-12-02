@@ -6,6 +6,12 @@
 
 ## 阶段
 
+- **v0.13.4 `guard selftest`：自查从「内核说得对」推进到「装进去的那条钩子命令真的在拦」（2026-12-03）**
+  - 缺口：`doctor` 的十条探针直接调内核，绕过了 settings.json、命令行拼装、进程启动、stdout/stderr 协议。于是「路径过期、引号拼错、脚本没被执行」这三类真实事故，体检照样全绿——和 v0.13.1 发布前 Linux 上 `guard --version` 静默失效同源。
+  - 新增 `src/selftest.js` + `guard selftest`（`agent-guard selftest` 走同一入口，`npm run selftest`）：从 `~/.claude/settings.json` 里挑出本项目那条 `run --harness claude-code` 命令，按 PreToolUse 协议起子进程、灌 8 个真实形状的载荷（仓库内读/写、工作区内清理、工作区外强删、工作区外写文件、未知域名出网、读凭据变量、改自己的钩子配置），核对退出码与 `permissionDecision`，并复算这次写进去的审计链。
+  - 只读：不改策略、不写 settings.json；临时工作区用 `mkdtemp`，子进程 `HOME` 可覆盖，`--keep` 留现场；退出码 0 全对 / 1 有不符 / 2 钩子没装，`--json` 给结构化结果。
+  - 验收：新增 `test/selftest.test.mjs` 4 项（命令识别、没装钩子退 2、真钩子 8/8 + 链完整、**假钩子一律 allow 时必须红**）；全套 **137 通过**（Windows，1 条 POSIX 用例 skip）/ Linux 138 全过。Windows 真跑：本机旧策略 7/8 绿、钩子保护那条红（期望 deny 实得 ask）——正是本机策略没升级的真实缺口；换默认策略的临时家目录 8/8 绿、审计链完整。
+  - `setup` 装完的结论末尾、`doctor` 的结论末尾都指到这条命令；README 第三步与状态段、`docs/真机实测-Linux.md` 同步。
 - **v0.13.3 发布前撞上「包名已被占用」：改名为 `agent-guard-cli`（2026-12-03）**
   - 真正准备 `npm publish` 时先查了名字：`agent-guard` 在官方源上已经被另一个项目占了（1.2.2，"AgentGuard Team" 做的 LLM 成本保护），发不到这个名字。这不是配置问题，是命名问题。
   - 处理：`package.json` 的 `name` 改成 `agent-guard-cli`（官方源 404，确认可用），版本 0.13.2 → **0.13.3**；**两个 bin 名不变**（`agent-guard` / `guard`），装进来的命令与文档里的命令都不用改，只有 `npm i -g …` 这一处换成新包名。

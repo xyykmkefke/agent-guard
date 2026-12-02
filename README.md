@@ -47,12 +47,15 @@ agent-guard editor    # 装成包之后
 
 ```bash
 npm run doctor                       # 一条命令体检：策略/钩子/十条防护探针/审计链，只读
+npm run selftest                     # 拿 settings.json 里那条真钩子命令跑 8 个场景（只读）
 npm run setup:status                 # 钩子装了没、策略在哪、审计已有几条
 npm run guard -- check               # 用历史调用回放：会拦多少、疑似误拦多少
 npm run guard -- run --harness claude-code < evt.json   # 拿一条真实事件看裁决与退出码
 ```
 
-装成包之后把前缀换掉即可：`agent-guard doctor` / `agent-guard setup --status` / `agent-guard check` / `agent-guard run …`。
+装成包之后把前缀换掉即可：`agent-guard doctor` / `agent-guard selftest` / `agent-guard setup --status` / `agent-guard check` / `agent-guard run …`。
+
+`doctor` 问的是**内核**，`selftest` 问的是**装进去的那条钩子命令**。两者互补：doctor 全绿只能证明策略与内核没问题；settings.json 里路径过期、引号拼错、脚本没被执行这三类事故，只有 `selftest` 抓得出来——它按 Claude Code 的 PreToolUse 协议起子进程、灌真实形状的载荷，核对退出码与 `permissionDecision`，顺带确认这几条调用都接进了审计链。退出码 0 全对 / 1 有不符 / 2 钩子没装。
 
 `doctor` 是这一版最该先跑的一条：它不读规则文本猜，而是拿探针真问内核，所以"规则写了但被更具体的规则挡住"这种问题也会暴露。退出码 0 全过 / 1 有警告 / 2 有缺口，可以直接接 CI；页面上也有同一份结论（顶部「体检」面板）。
 
@@ -77,6 +80,8 @@ npm run setup -- --force   # 想重置默认策略
 - 全程写 JSONL 审计链，任何一条被改都能被发现（`verify`）。
 
 ## 2. 状态
+
+**进行中 · v0.13.4 `guard selftest` 验的是真钩子**（2026-12-03）：`doctor` 的十条探针问的是内核，绕过了 settings.json、命令行拼装、进程启动与输出协议——路径过期、引号拼错、脚本没被执行这三类事故它照样全绿。`guard selftest` 补上这条：从你的 `settings.json` 里挑出那条真钩子命令，按 PreToolUse 协议起子进程灌 8 个真实形状的载荷（仓库内读/写、工作区内清理、工作区外强删、工作区外写文件、未知域名出网、读凭据变量、改自己的钩子配置），核对退出码与 `permissionDecision`，顺带复算写进去的审计链。只读、`--json`、`--keep`；退出码 0 全对 / 1 有不符 / 2 钩子没装。测试 134 → **137**（Windows，1 条 POSIX 用例 skip）/ Linux 138，含一条「假钩子一律 allow 时必须红」的反向用例。
 
 **进行中 · v0.13.3 发布准备撞上包名被占，改名 `agent-guard-cli`**（2026-12-03）：真要发布时先查了名字——`agent-guard` 在 npm 官方源上已经属于另一个项目（1.2.2，做 LLM 成本保护的 AgentGuard Team），发不过去。包名改为 `agent-guard-cli`（官方源确认可用），版本 0.13.2 → 0.13.3；**两个命令名不变**（`agent-guard` / `guard`），文档里的用法一个字不用改，只有 `npm i -g` 那一处换成新包名。另外本机 npm 默认源是只读镜像 `registry.npmmirror.com`，发布要显式 `--registry https://registry.npmjs.org`。
 
