@@ -59,7 +59,7 @@ npm run setup -- --force   # 想重置默认策略
 
 ## 2. 状态
 
-**进行中 · v0.4.1 真机实测**（2026-12-02）：在 v0.4.0（`npm run editor` 直接读写真实 `~/.guard/guard.policy`；命令 / 网络 / 环境变量预设；`agent-guard` 统一入口与 npm 打包）之上，补了一套**不等于"等有账号"的实测**：用真实 Claude Code CLI（2.1.334）+ 本地模拟的 Anthropic 接口跑完整会话，验证钩子协议、权限引擎、工具执行三层。结论：deny 拦在执行之前（带未提交改动的 `git reset --hard` 被拦，改动仍在）；ask 在无交互环境按"没人确认"拦截，不会静默放行；`--dangerously-skip-permissions` 绕不过钩子。复现：`npm run test:real`，细节与实测发现的缺口见 `docs/真机实测-ClaudeCode.md`。阶段、阻塞项与下一步见 `STATUS.md`；G0 钩子能力核查见 `docs/G0-钩子能力.md`；裁决内核与命令归一见 `docs/G1-裁决内核.md`；策略写法见 `docs/策略文件说明.md`。
+**进行中 · v0.5.0 命令规则可按路径豁免**（2026-12-02）：在 v0.4.1（真实 Claude Code CLI 实测）之上，给命令规则加了 `except_paths`。起因是实测里发现 `rm -rf C:/Users/…` 只落到 ask：默认规则只写了 Unix 的 `/tmp*`。现在一条 `commands = ["rm -f -r"]` + `except_paths = ["${PROJECT}/**"]` 就能跨平台表达"工作区外一律拒、工作区内删除要确认"，同时修了裸相对名（`rm -rf build`）不被当成路径参数、导致豁免失效的问题。编辑器预设同步改写。`npm test` 105 项全过；`npm run test:real` 仍在真实 CLI 上跑四场景。阶段、阻塞项与下一步见 `STATUS.md`；实测过程见 `docs/真机实测-ClaudeCode.md`；策略写法见 `docs/策略文件说明.md` §4.1。
 
 ## 3. 依赖与运行环境
 
@@ -70,7 +70,7 @@ npm run setup -- --force   # 想重置默认策略
 ## 4. 运行方式
 
 ```bash
-npm test                 # 102 项：内核 / 解析器 / 审计链（含锚点与并发）/ 审批队列 / 适配器 / 编辑器 / 本地服务 / 预设 / 打包 / CLI 端到端
+npm test                 # 105 项：内核 / 解析器 / 审计链（含锚点与并发）/ 审批队列 / 适配器 / 编辑器 / 本地服务 / 预设 / 打包 / CLI 端到端
 npm run test:real        # 真机：真实 Claude Code CLI + 本地 mock 模型，跑 allow/deny/ask/read-deny 四场景（无 CLI 时自动跳过）
 npm run demo             # 观察 → 回放 → 审计链复算 → 同义命令一致，全程不写主目录
 npm run editor           # 起本地编辑器服务（读写真实 ~/.guard/guard.policy）

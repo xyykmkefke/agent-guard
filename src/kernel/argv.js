@@ -4,6 +4,9 @@ const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'pwsh', 'powershell'
 
 const SHELL_EXEC_FLAGS = new Set(['-c', '/c', '-command', '-cmd', '/k']);
 
+// 删除类命令：参数里没写分隔符的裸名（`rm -rf build`）也算路径参数。
+const RM_LIKE = new Set(['rm', 'rmdir', 'del', 'erase', 'rd', 'remove-item', 'ri']);
+
 // 包装器：真实命令藏在它们后面。不剥掉，`sudo rm -rf /` 就落不到 rm 的规则上（漏拦）。
 const WRAPPERS = new Set([
   'sudo', 'doas', 'env', 'nohup', 'time', 'command', 'exec',
@@ -243,7 +246,15 @@ export function normalizeCommand(text) {
   walk(text, 0);
   const paths = [];
   for (const segment of segments) {
-    for (const p of collectPaths(segment.tokens)) if (!paths.includes(p)) paths.push(p);
+    const collected = collectPaths(segment.tokens);
+    // `rm -rf build`（裸相对名）在 pathLike 眼里不像路径，但对删除类命令它就是路径参数。
+    // 不补这一步，except_paths 会把工作区内的清理也当成「工作区外」拦掉。
+    if (RM_LIKE.has(baseName(segment.prog).toLowerCase())) {
+      for (const arg of segment.args) {
+        if (arg && !arg.startsWith('-') && !collected.includes(arg)) collected.push(arg);
+      }
+    }
+    for (const p of collected) if (!paths.includes(p)) paths.push(p);
   }
   return { segments, paths, notes };
 }

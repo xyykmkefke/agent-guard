@@ -46,19 +46,22 @@ node tools/real-harness-check.mjs      # 或 npm run test:real
 
 `rm -rf C:/Users/ASUS/AppData/Local/Temp/x` 归一后是 `rm -f -r C:/Users/…`，而 `danger-exec` 只写了 `rm /tmp* -f -r`（Unix 口味），于是这条落到 `**` 的 `outside-repo-write` → **ask**，不是规则本意的 deny。
 
-在 headless 里 ask 也会被拦，所以不算漏；但有人值守时它会变成一个"要不要删除临时目录"的确认框，与本意不符。两个可选修法：
+在 headless 里 ask 也会被拦，所以不算漏；但有人值守时它会变成一个"要不要删除临时目录"的确认框，与本意不符。
+
+**已修（v0.5.0）**：不是把规则放宽成"任何 `rm -f -r`"，而是给命令规则加了一个豁免面 `except_paths`——命令命中、但路径参数全都落在工作区里时，不算命中，落回默认 `ask`。默认草案现在写的是：
 
 ```toml
-# 方案 A：加一条覆盖任意路径的递归强删（命令规则不支持路径条件，能接受误伤就用）
-[[rule]]
-id = "danger-rm-r"
-effect = "exec"
-verdict = "deny"
-commands = ["rm -f -r *"]
-why = "递归强制删除，路径不区分平台"
+commands = ["rm -f -r"]          # 跨平台，不看参数
+except_paths = ["${PROJECT}/**"]  # 工作区内部除外
 ```
 
-方案 B 是让编辑器预设按平台生成路径样式（Windows 用 `C:/…`、POSIX 用 `/tmp/…`）。两条都涉及"要不要为删构建产物留口子"的产品取舍，先记进 STATUS 阻塞项，不擅自改默认策略。
+之所以不能用"写宽规则 + 写一条更强的 allow"来对冲：deny 一票否决，allow 压不过它，方向反了就永远没有豁免。所以这里必须有一个"命中但不算"的机制，而不是再堆一条规则。
+
+配套还补了一处归一：`rm -rf build` 这种裸相对名原先不像"路径"，不会被当作路径参数，豁免就永远不生效（工作区里的清理照样被拒）。现在删除类命令（`rm` / `rmdir` / `del` / `erase` / `rd` / `Remove-Item`）的裸参数也按路径解析。
+
+验证：`test/kernel.test.mjs` 新增 7 条断言（工作区内 ask、盘符绝对路径 deny、混合路径 deny、无路径参数 deny、`../` 跳出 deny），`test/presets.test.mjs` 跟着改成"工作区内 ask / 工作区外 deny"，总共 105 项全过；编辑器里的预设文案同步改成"Windows 的 `C:/…` 也算"，截图确认过渲染。
+
+**注意**：这只改了默认草案与预设的写法。已经装到 `~/.guard/guard.policy` 的那份是本机文件，我没有替你改——在编辑器里把「递归强制删除」点成「禁止」并保存，就是一条命令之外最省事的落地方式。
 
 ## 这次没覆盖的
 

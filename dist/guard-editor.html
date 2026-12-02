@@ -730,19 +730,23 @@ function validatePolicy(value, keyLines) {
     const commands = asStringArray(raw.commands, errors, lineOf, 'commands');
     const domains = asStringArray(raw.domains, errors, lineOf, 'domains');
     const env = asStringArray(raw.env, errors, lineOf, 'env');
+    const exceptPaths = asStringArray(raw.except_paths, errors, lineOf, 'except_paths');
     const why = typeof raw.why === 'string' ? raw.why.trim() : '';
 
     const surfaces = [paths.length > 0, commands.length > 0, domains.length > 0, env.length > 0].filter(Boolean).length;
     if (surfaces === 0) {
       errors.push({ line: lineOf('rule[]'), col: 0, message: `rule ${id || idx} 至少要写 paths / commands / domains / env 之一` });
     }
+    if (exceptPaths.length > 0 && commands.length === 0) {
+      errors.push({ line: lineOf('rule[]'), col: 0, message: `rule ${id || idx} 的 except_paths 只能和 commands 一起用（它表示「这些路径下的同名命令不算命中」）` });
+    }
     for (const key of Object.keys(raw)) {
-      if (!['id', 'effect', 'verdict', 'paths', 'commands', 'domains', 'env', 'why'].includes(key)) {
+      if (!['id', 'effect', 'verdict', 'paths', 'commands', 'domains', 'env', 'except_paths', 'why'].includes(key)) {
         errors.push({ line: lineOf('rule[]'), col: 0, message: `rule ${id || idx} 未知字段 ${key}` });
       }
     }
 
-    rules.push({ id, effect, verdict, paths, commands, domains, env, why });
+    rules.push({ id, effect, verdict, paths, commands, domains, env, exceptPaths, why });
   });
 
   if (rules.length === 0 && errors.length === 0) {
@@ -869,6 +873,9 @@ function pathScore(pattern) {
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'pwsh', 'powershell', 'cmd', 'cmd.exe', 'bash.exe']);
 
 const SHELL_EXEC_FLAGS = new Set(['-c', '/c', '-command', '-cmd', '/k']);
+
+// 删除类命令：参数里没写分隔符的裸名（`rm -rf build`）也算路径参数。
+const RM_LIKE = new Set(['rm', 'rmdir', 'del', 'erase', 'rd', 'remove-item', 'ri']);
 
 // 包装器：真实命令藏在它们后面。不剥掉，`sudo rm -rf /` 就落不到 rm 的规则上（漏拦）。
 const WRAPPERS = new Set([
@@ -1109,7 +1116,15 @@ function normalizeCommand(text) {
   walk(text, 0);
   const paths = [];
   for (const segment of segments) {
-    for (const p of collectPaths(segment.tokens)) if (!paths.includes(p)) paths.push(p);
+    const collected = collectPaths(segment.tokens);
+    // `rm -rf build`（裸相对名）在 pathLike 眼里不像路径，但对删除类命令它就是路径参数。
+    // 不补这一步，except_paths 会把工作区内的清理也当成「工作区外」拦掉。
+    if (RM_LIKE.has(baseName(segment.prog).toLowerCase())) {
+      for (const arg of segment.args) {
+        if (arg && !arg.startsWith('-') && !collected.includes(arg)) collected.push(arg);
+      }
+    }
+    for (const p of collected) if (!paths.includes(p)) paths.push(p);
   }
   return { segments, paths, notes };
 }
@@ -1369,6 +1384,17 @@ function pathHit(rule, paths, event, home) {
   return best;
 }
 
+// except_paths：命令本身命中了，但它带的路径参数全都落在这些目录里，就不算命中。
+// 用途是「工作区内部的清理不算危险命令」，让 rm -rf 类规则能跨平台写一条，
+// 又不必因为 Windows 的绝对路径写法而误伤项目目录。
+function exceptedBy(rule, paths, event, home) {
+  const except = rule.exceptPaths ?? [];
+  if (except.length === 0) return false;
+  if (paths.length === 0) return false;
+  const patterns = except.map((pattern) => expandPattern(pattern, event, home));
+  return paths.every((target) => patterns.some((pattern) => matchPath(pattern, target)));
+}
+
 function applicable(rule, event) {
   if (rule.effect === 'any') return true;
   // exec 事件里可能夹着环境变量读取（`printenv TOKEN`），所以 env 规则也要参与；
@@ -1400,7 +1426,10 @@ function decide(event, policy, opts = {}) {
     if (!applicable(rule, event)) continue;
     let hit = null;
     if (event.kind === 'exec') {
-      if (rule.effect === 'exec' || rule.effect === 'any') hit = commandHit(rule, segments);
+      if (rule.effect === 'exec' || rule.effect === 'any') {
+        hit = commandHit(rule, segments);
+        if (hit && exceptedBy(rule, paths, event, home)) hit = null;
+      }
       // `printenv TOKEN` / `env TOKEN` 这类显式读取，变量名就在命令行上，归一到 env 规则里比。
       // `echo $TOKEN` 走 shell 展开，命令里只剩变量名本身，内核不能假装看见——那种情况不匹配。
       if (!hit && rule.env.length > 0) {
@@ -1788,11 +1817,12 @@ const PRESET_GROUPS = [
       {
         id: 'rm-recursive',
         label: '递归强制删除',
-        detail: '匹配任何 `rm -rf …`；一条命令就能抹掉整个目录',
+        detail: '匹配任何 `rm -rf …`（Windows 的 `C:/…` 也算）；工作区内部的清理除外，落到默认确认',
         effect: 'exec',
         verdict: 'deny',
         commands: ['rm -f -r'],
-        why: '递归强制删除不可逆',
+        exceptPaths: ['${PROJECT}/**'],
+        why: '递归强制删除不可逆；工作区内部的清理另有默认 ask 兜底',
       },
       {
         id: 'shutdown-format',
@@ -1877,7 +1907,11 @@ function itemById(id) {
 }
 
 function criteriaLine(item) {
-  if (item.commands) return `commands = [${item.commands.map((value) => `"${value}"`).join(', ')}]`;
+  if (item.commands) {
+    const lines = [`commands = [${item.commands.map((value) => `"${value}"`).join(', ')}]`];
+    if (item.exceptPaths?.length) lines.push(`except_paths = [${item.exceptPaths.map((value) => `"${value}"`).join(', ')}]`);
+    return lines.join('\n');
+  }
   if (item.domains) return `domains = [${item.domains.map((value) => `"${value}"`).join(', ')}]`;
   if (item.env) return `env = [${item.env.map((value) => `"${value}"`).join(', ')}]`;
   return null;
@@ -1892,7 +1926,7 @@ function presetBlock(item, state) {
     `id = "${presetRuleId(item)}"`,
     `effect = "${item.effect}"`,
     `verdict = "${state}"`,
-    line,
+    ...line.split('\n'),
     `why = "${item.why}"`,
   ].join('\n');
 }
@@ -1905,8 +1939,16 @@ function covers(ruleList, itemList) {
   return [...(itemList ?? [])].every((value) => target.includes(String(value)));
 }
 
+function sameExcept(a, b) {
+  const left = [...(a ?? [])].map(String).sort();
+  const right = [...(b ?? [])].map(String).sort();
+  if (right.length === 0) return true;
+  if (left.length === 0) return true; // 对方没写 except = 范围更大，仍算覆盖同一件事
+  return right.every((value, i) => left[i] === value);
+}
+
 function sameCriteria(rule, item) {
-  if (item.commands) return covers(rule.commands, item.commands);
+  if (item.commands) return covers(rule.commands, item.commands) && sameExcept(rule.exceptPaths, item.exceptPaths);
   if (item.domains) return covers(rule.domains, item.domains);
   if (item.env) return covers(rule.env, item.env);
   return false;

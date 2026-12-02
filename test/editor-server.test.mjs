@@ -9,7 +9,17 @@ import { fileURLToPath } from 'node:url';
 import { createServer, writePolicy, countLines } from '../tools/editor-server.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const htmlPath = path.join(root, 'dist', 'guard-editor.html');
+const distPath = path.join(root, 'dist', 'guard-editor.html');
+// 用固定的最小页面做被测对象，而不是 dist：editor.test 会删掉再重建 dist，
+// 两个测试文件并行跑时会撞上「文件刚好不在」的空窗，那是测试编排问题，不是服务问题。
+const htmlPath = (() => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-page-'));
+  const file = path.join(dir, 'page.html');
+  fs.writeFileSync(file,
+    '<!doctype html><html><head><meta charset="utf-8"><title>t</title></head>'
+    + '<body><p>policy</p><script>window.PAGE_SCRIPT_RAN = true;</script></body></html>', 'utf8');
+  return file;
+})();
 const samplePolicy = fs.readFileSync(path.join(root, 'examples', 'guard.policy'), 'utf8');
 
 function tmpFile(name, content) {
@@ -31,7 +41,7 @@ async function withServer(run) {
   }
 }
 
-test('页面注入 bridge：token 与策略路径进页面，dist 本身仍不含网络调用', async () => {
+test('页面注入 bridge：token 与策略路径进页面，且桥必须在页面脚本之前', async () => {
   await withServer(async ({ url, policyPath }) => {
     const response = await fetch(`${url}/`);
     assert.equal(response.status, 200);
@@ -40,10 +50,17 @@ test('页面注入 bridge：token 与策略路径进页面，dist 本身仍不�
     assert.ok(page.includes('test-token'), 'token 应注入到页面');
     assert.ok(page.includes(policyPath.replace(/\\/g, '\\\\')) || page.includes(policyPath.replace(/\\/g, '/')) || page.includes('guard.policy'), '页面应知道策略路径');
     assert.ok(page.includes('GuardBridge'), '应注入 bridge 实现');
-    const dist = fs.readFileSync(htmlPath, 'utf8');
-    assert.ok(!dist.includes('fetch('), 'dist 产物本身不能有网络调用');
-    assert.ok(!dist.includes('https://') && !dist.includes('http://'), 'dist 不应引用外部地址');
+    const bridgeAt = page.indexOf('window.GuardBridge');
+    const scriptAt = page.indexOf('PAGE_SCRIPT_RAN');
+    assert.ok(bridgeAt > 0 && scriptAt > bridgeAt, 'bridge 必须早于页面脚本，否则编辑器启动时 window.GuardBridge 还不存在');
   });
+});
+
+test('dist 若存在，产物本身不含网络调用与外链', () => {
+  if (!fs.existsSync(distPath)) return;
+  const dist = fs.readFileSync(distPath, 'utf8');
+  assert.ok(!dist.includes('fetch('), 'dist 产物本身不能有网络调用');
+  assert.ok(!dist.includes('https://') && !dist.includes('http://'), 'dist 不应引用外部地址');
 });
 
 test('读策略：带 token 返回正文与审计条数，不带 token 401', async () => {

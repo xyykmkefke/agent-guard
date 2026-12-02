@@ -113,6 +113,17 @@ function pathHit(rule, paths, event, home) {
   return best;
 }
 
+// except_paths：命令本身命中了，但它带的路径参数全都落在这些目录里，就不算命中。
+// 用途是「工作区内部的清理不算危险命令」，让 rm -rf 类规则能跨平台写一条，
+// 又不必因为 Windows 的绝对路径写法而误伤项目目录。
+function exceptedBy(rule, paths, event, home) {
+  const except = rule.exceptPaths ?? [];
+  if (except.length === 0) return false;
+  if (paths.length === 0) return false;
+  const patterns = except.map((pattern) => expandPattern(pattern, event, home));
+  return paths.every((target) => patterns.some((pattern) => matchPath(pattern, target)));
+}
+
 function applicable(rule, event) {
   if (rule.effect === 'any') return true;
   // exec 事件里可能夹着环境变量读取（`printenv TOKEN`），所以 env 规则也要参与；
@@ -144,7 +155,10 @@ export function decide(event, policy, opts = {}) {
     if (!applicable(rule, event)) continue;
     let hit = null;
     if (event.kind === 'exec') {
-      if (rule.effect === 'exec' || rule.effect === 'any') hit = commandHit(rule, segments);
+      if (rule.effect === 'exec' || rule.effect === 'any') {
+        hit = commandHit(rule, segments);
+        if (hit && exceptedBy(rule, paths, event, home)) hit = null;
+      }
       // `printenv TOKEN` / `env TOKEN` 这类显式读取，变量名就在命令行上，归一到 env 规则里比。
       // `echo $TOKEN` 走 shell 展开，命令里只剩变量名本身，内核不能假装看见——那种情况不匹配。
       if (!hit && rule.env.length > 0) {

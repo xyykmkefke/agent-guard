@@ -313,19 +313,23 @@ function validatePolicy(value, keyLines) {
     const commands = asStringArray(raw.commands, errors, lineOf, 'commands');
     const domains = asStringArray(raw.domains, errors, lineOf, 'domains');
     const env = asStringArray(raw.env, errors, lineOf, 'env');
+    const exceptPaths = asStringArray(raw.except_paths, errors, lineOf, 'except_paths');
     const why = typeof raw.why === 'string' ? raw.why.trim() : '';
 
     const surfaces = [paths.length > 0, commands.length > 0, domains.length > 0, env.length > 0].filter(Boolean).length;
     if (surfaces === 0) {
       errors.push({ line: lineOf('rule[]'), col: 0, message: `rule ${id || idx} 至少要写 paths / commands / domains / env 之一` });
     }
+    if (exceptPaths.length > 0 && commands.length === 0) {
+      errors.push({ line: lineOf('rule[]'), col: 0, message: `rule ${id || idx} 的 except_paths 只能和 commands 一起用（它表示「这些路径下的同名命令不算命中」）` });
+    }
     for (const key of Object.keys(raw)) {
-      if (!['id', 'effect', 'verdict', 'paths', 'commands', 'domains', 'env', 'why'].includes(key)) {
+      if (!['id', 'effect', 'verdict', 'paths', 'commands', 'domains', 'env', 'except_paths', 'why'].includes(key)) {
         errors.push({ line: lineOf('rule[]'), col: 0, message: `rule ${id || idx} 未知字段 ${key}` });
       }
     }
 
-    rules.push({ id, effect, verdict, paths, commands, domains, env, why });
+    rules.push({ id, effect, verdict, paths, commands, domains, env, exceptPaths, why });
   });
 
   if (rules.length === 0 && errors.length === 0) {

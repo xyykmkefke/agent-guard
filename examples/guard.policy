@@ -72,8 +72,9 @@ why = "只读查看类命令，不改变状态"
 id = "danger-exec"
 effect = "exec"
 verdict = "deny"
-commands = ["rm / -f -r", "rm /tmp* -f -r", "git push -f", "git reset --hard", "git clean -f", "shutdown", "mkfs", "chmod -R 777"]
-why = "破坏性或不可逆的命令"
+commands = ["rm -f -r", "git push -f", "git reset --hard", "git clean -f", "shutdown", "mkfs", "chmod -R 777"]
+except_paths = ["${PROJECT}/**"]
+why = "破坏性或不可逆的命令；工作区内部的 rm -rf 不在此列，降级为默认 ask"
 
 # ---- 网络：只放行包管理与代码托管 ----
 

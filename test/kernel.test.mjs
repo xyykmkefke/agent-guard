@@ -42,6 +42,31 @@ test('G1：同义命令的裁决也一致（都被 danger-exec 拦）', () => {
   }
 });
 
+test('except_paths：工作区内的重删不算危险命令，工作区外（含 Windows 盘符）照拦', () => {
+  const inside = run('Bash', { command: 'rm -rf build' });
+  assert.equal(inside.verdict.verdict, 'ask', '项目内清理降级为确认，不静默放行');
+  assert.notEqual(inside.verdict.ruleId, 'danger-exec', 'except_paths 生效后不该再由 danger-exec 拦');
+
+  const dot = run('Bash', { command: 'rm -rf .' });
+  assert.equal(dot.verdict.verdict, 'ask', '项目根自身仍算工作区内');
+
+  const absoluteWin = run('Bash', { command: 'rm -rf C:/Users/ASUS/Desktop/old-build' });
+  assert.equal(absoluteWin.verdict.verdict, 'deny', 'Windows 绝对路径的重删必须拦（v0.4.1 实测发现的缺口）');
+  assert.equal(absoluteWin.verdict.ruleId, 'danger-exec');
+
+  const posix = run('Bash', { command: 'rm -rf /var/log/app' });
+  assert.equal(posix.verdict.verdict, 'deny');
+
+  const noPath = run('Bash', { command: 'rm -rf' });
+  assert.equal(noPath.verdict.verdict, 'deny', '没有路径参数时不能因为 except 就放过');
+
+  const mixed = run('Bash', { command: 'rm -rf build /tmp/x' });
+  assert.equal(mixed.verdict.verdict, 'deny', '只要有一个路径在外面，整条命令就得拦');
+
+  const parent = run('Bash', { command: 'rm -rf ../other-project' });
+  assert.equal(parent.verdict.verdict, 'deny', '跳出工作区的相对路径同样拦');
+});
+
 test('包装器被剥掉：sudo / env / xargs / timeout 之后仍是同一条 rm', () => {
   const forms = [
     'sudo rm -rf /tmp/x',

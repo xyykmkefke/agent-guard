@@ -63,6 +63,21 @@ why = "凭据"
   assert.equal(parsed.policy.defaults.verdict, 'deny');
 });
 
+test('except_paths 只允许跟 commands 搭配，未知字段照旧报错', () => {
+  const ok = 'version = 1\n\n[[rule]]\nid = "rm"\neffect = "exec"\nverdict = "deny"\ncommands = ["rm -f -r"]\nexcept_paths = ["${PROJECT}/**"]\n';
+  const parsedOk = parsePolicy(ok);
+  assert.equal(parsedOk.ok, true, JSON.stringify(parsedOk.errors));
+  assert.deepEqual(parsedOk.policy.rules[0].exceptPaths, ['${PROJECT}/**']);
+
+  const alone = 'version = 1\n\n[[rule]]\nid = "rm"\neffect = "exec"\nverdict = "deny"\nexcept_paths = ["${PROJECT}/**"]\n';
+  const parsedAlone = parsePolicy(alone);
+  assert.equal(parsedAlone.ok, false);
+  assert.ok(parsedAlone.errors.some((item) => item.message.includes('except_paths')), '单独出现时应指出只能与 commands 搭配');
+
+  const unknown = 'version = 1\n\n[[rule]]\nid = "rm"\neffect = "exec"\nverdict = "deny"\ncommands = ["rm -f -r"]\nexcept_path = ["x"]\n';
+  assert.equal(parsePolicy(unknown).ok, false, '拼错字段不能静默忽略');
+});
+
 test('未闭合字符串与非法取值都给出行号', () => {
   const text = 'version = 1\n\n[[rule]]\nid = "a"\neffect = "read"\nverdict = "allow"\npaths = ["x]\n';
   const parsed = parsePolicy(text);

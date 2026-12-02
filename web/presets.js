@@ -26,11 +26,12 @@ export const PRESET_GROUPS = [
       {
         id: 'rm-recursive',
         label: '递归强制删除',
-        detail: '匹配任何 `rm -rf …`；一条命令就能抹掉整个目录',
+        detail: '匹配任何 `rm -rf …`（Windows 的 `C:/…` 也算）；工作区内部的清理除外，落到默认确认',
         effect: 'exec',
         verdict: 'deny',
         commands: ['rm -f -r'],
-        why: '递归强制删除不可逆',
+        exceptPaths: ['${PROJECT}/**'],
+        why: '递归强制删除不可逆；工作区内部的清理另有默认 ask 兜底',
       },
       {
         id: 'shutdown-format',
@@ -115,7 +116,11 @@ export function itemById(id) {
 }
 
 function criteriaLine(item) {
-  if (item.commands) return `commands = [${item.commands.map((value) => `"${value}"`).join(', ')}]`;
+  if (item.commands) {
+    const lines = [`commands = [${item.commands.map((value) => `"${value}"`).join(', ')}]`];
+    if (item.exceptPaths?.length) lines.push(`except_paths = [${item.exceptPaths.map((value) => `"${value}"`).join(', ')}]`);
+    return lines.join('\n');
+  }
   if (item.domains) return `domains = [${item.domains.map((value) => `"${value}"`).join(', ')}]`;
   if (item.env) return `env = [${item.env.map((value) => `"${value}"`).join(', ')}]`;
   return null;
@@ -130,7 +135,7 @@ export function presetBlock(item, state) {
     `id = "${presetRuleId(item)}"`,
     `effect = "${item.effect}"`,
     `verdict = "${state}"`,
-    line,
+    ...line.split('\n'),
     `why = "${item.why}"`,
   ].join('\n');
 }
@@ -143,8 +148,16 @@ function covers(ruleList, itemList) {
   return [...(itemList ?? [])].every((value) => target.includes(String(value)));
 }
 
+function sameExcept(a, b) {
+  const left = [...(a ?? [])].map(String).sort();
+  const right = [...(b ?? [])].map(String).sort();
+  if (right.length === 0) return true;
+  if (left.length === 0) return true; // 对方没写 except = 范围更大，仍算覆盖同一件事
+  return right.every((value, i) => left[i] === value);
+}
+
 function sameCriteria(rule, item) {
-  if (item.commands) return covers(rule.commands, item.commands);
+  if (item.commands) return covers(rule.commands, item.commands) && sameExcept(rule.exceptPaths, item.exceptPaths);
   if (item.domains) return covers(rule.domains, item.domains);
   if (item.env) return covers(rule.env, item.env);
   return false;

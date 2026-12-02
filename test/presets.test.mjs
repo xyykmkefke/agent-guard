@@ -41,12 +41,17 @@ test('每条预设生成的规则都能被策略解析器接受', () => {
   }
 });
 
-test('命令预设真的命中内核：rm -rf / git push -f / shutdown', () => {
+test('命令预设真的命中内核：工作区外 rm -rf / 强推 / 关机', () => {
   const text = apply(basePolicy, { 'rm-recursive': 'deny', 'git-force': 'deny', 'shutdown-format': 'deny' }).text;
 
-  const rm = judge(text, { tool: 'Bash', input: { command: 'rm -rf build' } });
-  assert.equal(rm.verdict, 'deny');
-  assert.equal(rm.ruleId, 'preset-rm-recursive');
+  const outside = judge(text, { tool: 'Bash', input: { command: 'rm -rf C:/Users/tester/Desktop/old-build' } });
+  assert.equal(outside.verdict, 'deny');
+  assert.ok(['preset-rm-recursive', 'danger-exec'].includes(outside.ruleId), `工作区外应拒：${outside.ruleId}`);
+
+  // 工作区内部的 rm -rf 不算「危险命令」，但也不静默放行——落到默认 ask
+  const inside = judge(text, { tool: 'Bash', input: { command: 'rm -rf build' } });
+  assert.equal(inside.verdict, 'ask', 'except_paths 生效后，项目内清理由默认态兜住');
+  assert.notEqual(inside.ruleId, 'preset-rm-recursive');
 
   const force = judge(text, { tool: 'Bash', input: { command: 'git push -f origin main' } });
   assert.equal(force.verdict, 'deny');
@@ -64,7 +69,7 @@ test('包装器会被剥掉：sudo rm -rf 归一到 rm -rf 再命中，规则看
   const text = apply(basePolicy, { 'rm-recursive': 'deny' }).text;
   const sudoRm = judge(text, { tool: 'Bash', input: { command: 'sudo rm -rf /var/log/app' } });
   assert.equal(sudoRm.verdict, 'deny');
-  assert.equal(sudoRm.ruleId, 'preset-rm-recursive');
+  assert.ok(['preset-rm-recursive', 'danger-exec'].includes(sudoRm.ruleId));
   const normalized = sudoRm.normalized.segments.join(' | ');
   assert.ok(!normalized.includes('sudo'), `归一段里不该留 sudo：${normalized}`);
 });
@@ -91,7 +96,9 @@ test('等价规则提示：告诉界面哪条预设已被别的规则覆盖', ()
   const notes = Presets.equivalentRules(parsePolicy(basePolicy).policy);
   assert.equal(notes['net-trusted']?.ruleId, 'net-allow');
   assert.equal(notes['net-trusted']?.verdict, 'allow');
-  assert.equal(notes['rm-recursive'], undefined, '没有等价规则的项不该有提示');
+  assert.equal(notes['rm-recursive']?.ruleId, 'danger-exec', '草案的 danger-exec 已经覆盖任意平台的重删');
+  assert.equal(notes['git-force']?.ruleId, 'danger-exec');
+  assert.equal(notes['net-ask'], undefined, '草案里没有覆盖任意域名的规则');
 });
 
 test('环境变量预设：printenv 显式读取按变量名命中；echo $K 看不到变量名', () => {
