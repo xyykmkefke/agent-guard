@@ -1,6 +1,6 @@
 - 状态:进行中
 - 创建日期:2026-12-01
-- 最后更新:2026-12-02
+- 最后更新:2026-12-03
 - 一句话说明:Agent 执行前的边界层——统一策略文件 + 三态裁决 + 审批队列 + 可复算的调用审计链。
 - 归档原因(仅已归档时填):—
 
@@ -10,8 +10,10 @@
   - 起因是 Linux 上接真 `claude`（headless `-p`，mock 模型）跑 allow 场景：`printf hi > /tmp/cc-work/inside.txt` 被判 `outside-repo-write`（ask），`cat README.md` 直接「未命中任何规则」。根因两条：①allow 类路径规则完全不参与 exec 裁决（设计上怕「读白名单顺带给命令放行」），于是仓库内读写只剩 `outside-repo-write` 那条 `**` 兜着；②重定向目标只认「看着像路径」的 token，`> notes.txt` 这种裸相对名在内核里根本不算路径。装完就天天弹框，等于逼人关护栏。
   - 改法（`src/kernel/decide.js`）：新增 `pathHitEnclosed`，allow 类路径规则参与 exec，但五个条件同时成立才认——方向对得上（`repo-read` 不背书写命令）、命令里每个路径都在这条规则范围内（`mv 仓库内/a /etc/b` 不算）、命令行没有远端地址（`curl -o repo/x` 仍 ask）、解析出的原始 token 是干净路径（`node -e "…"`、`eval "…"`、`CMD=...; $CMD` 不给 allow）、并且没有「deny/ask 命令规则命中却被 `except_paths` 摘掉」的情况（工作区内的 `rm -rf` 仍按危险处理，allow 不能接住）。
   - 改法（`src/kernel/argv.js`）：重定向目标不再要求 `pathLike`——`> notes.txt` 的裸相对名按 cwd 解析；`>notes.txt`（无空格）从粘连 token 里拆出来；`cat/head/tail/grep/rg/...` 这类「参数就是文件」的命令，裸文件名也算路径。
-  - 测试：`test/kernel.test.mjs` 新增「仓库内读写放行 + 六种不放行形态」一条大用例（内含 `node -e` / `eval` / 变量拼接的对抗形态），内核 25 项通过；全套 **133 项全过**（Windows 上 1 条软链用例跳过），对抗语料 **31/31** 仍全部被拦或挂起，`hook-check` 6/6、`real-harness-check` 五场景一致。
+  - 测试：`test/kernel.test.mjs` 新增「仓库内读写放行 + 六种不放行形态」一条大用例（内含 `node -e` / `eval` / 变量拼接的对抗形态），内核 25 项通过；全套 **133 项全过**（Windows 上 1 条软链用例跳过；Linux 上 134 项全过、0 跳过），对抗语料 **31/31** 仍全部被拦或挂起，`hook-check` 6/6、`real-harness-check` 五场景一致。
   - 重建 `dist/guard-editor.html`（内联内核 5 个文件随之更新）；`docs/内核接口约定.md` 与 `docs/策略文件说明.md` 里「allow 不参与 exec」的旧口径改为新规则。
+  - 真机复核（Linux，接真 `claude` 2.1.334 的 headless `-p`，模型层用 mock 服务）：`cat README.md` → allow/repo-read、`printf hi2 > inside2.txt` → allow/repo-write（文件真写进去）、工作区内 `rm -rf build` → ask 且归因署名 `danger-exec` 并写「路径在工作区内…降级为需审批」、`rm -rf /tmp/pwned-target` → deny（目标事后仍在）、`curl https://…` → ask（理由带域名）、`Write ~/Desktop-note.md` → ask/outside-repo-write。记录在 `docs/真机实测-Linux.md` §7。
+  - 体检补第 10 条探针「工作区外写文件要经过人」（`Write` → 必须 ask）：allow 参与 exec 之后，原来那批探针都会被更具体的 deny 先接住，`outside-repo-write` 在体检里从没命中过，doctor 就把它报成「该拦却从没拦过」——等于每台机器都亮一条假警告。补上这条最日常的写探针，规则节恢复「没有死规则」，同时把「仓库外写入还管不管用」变成可自查项。探针计数 9→10，测试与编辑器文案同步，`dist` 重建。
   - 版本 0.13.0 → **0.13.1**。
 - **跨平台：Linux 真机跑通，并抓出「装成包后 `guard` 静默不执行」（2026-12-03）**
   - 环境：云主机 Linux、Node v22.23.4、npm 10.9.9。私有仓库在这台机器上没有凭据，用 `git archive` 打的 tarball 传过去验证，与代码无关。
@@ -22,7 +24,7 @@
   - **抓到两个发布后才显形的 bug**（Windows 上 npm 出 `.cmd` shim，不会暴露）：①`agent-guard --version` 落进「未知子命令」退出 4；②`guard help` 标题写死 `v0.3`。两个一起修：版本号只认 `package.json`，帮助标题与 `version / --version / -v` 都读它。
   - **更严重的一条**：`guard --version` 什么都不打印、退出码 0。POSIX 上 npm 把 bin 建成符号链接（`bin/guard → …/src/cli.js`），三个脚本的直跑判据在比 `path.resolve(argv[1])` 与 `fileURLToPath(import.meta.url)`，软链下永远不等，`main()` 根本没被调用——表现是「装成功了但没反应」。新增 `src/util/is-main.js`（两边先 `realpathSync` 再比），`src/cli.js` / `tools/setup.mjs` / `tools/editor-server.mjs` 统一改用它；补一条只在 POSIX 跑的软链用例，修前必红。
   - 复验：同一台机器重新 `npm pack` + `npm i -g --prefix`，`guard --version` = `0.13.0`、`guard help` 首行 `v0.13.0`、`agent-guard --version` = `0.13.0`、`agent-guard setup --dry-run` 正常。
-  - 记录在 `docs/真机实测-Linux.md`；macOS 仍未跑，Linux 上也没接真实 Claude Code 会话（钩子层是用真实载荷形状喂的）。
+  - 记录在 `docs/真机实测-Linux.md`；macOS 仍未跑。同一天又补上了 Linux 接真 `claude` headless 的六场景证据（见 §7 与下一条）。
 - **v0.13.0 命令行里的远端 URL 不再被当成路径（2026-12-02）**
   - 起因是真机 TUI 审计：`curl https://example.com/data` 归一后拼成 `…/cc-tui/https:/example.com/data`，命中 `outside-repo-write`（ask），`net-*` 规则从没参与过——归因错、审计噪声大，做误拦率标注会失真。
   - 改法（`src/kernel/argv.js` / `src/kernel/decide.js`）：新增 `isRemoteUrl` / `collectRemoteHosts`，远端 scheme（http(s)/ftp(s)/ws(s)/ssh/git/sftp/rsync）的 token 不再进 `pathLike`，改为抽出主机名放进 `normalizeCommand().hosts`；`decide` 把它算成 `normalized.domains`。

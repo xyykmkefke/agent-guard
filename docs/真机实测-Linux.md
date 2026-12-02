@@ -1,19 +1,19 @@
 # 真机实测 · Linux
 
-验证日期 2026-12-03。目的：确认「Windows 上验过的东西」在 Linux 上不是靠运气。
+验证日期 2026-12-03（v0.13.1）。目的：确认「Windows 上验过的东西」在 Linux 上不是靠运气。
 环境：云主机，Linux，Node v22.23.4、npm 10.9.9、git 2.34.1；仓库通过 `git archive` 打的 tarball 传进来（这台机器没有 GitHub 凭据，私有仓库拉不动，与代码无关）。
 
 ## 1. 测试
 
 ```
 $ node --test
-# tests 133
-# pass 133
+# tests 134
+# pass 134
 # fail 0
 # skipped 0
 ```
 
-Windows 上那条「POSIX 才跑」的软链用例在这里真跑了，不是跳过。上一轮在 Windows 是 132 通过 + 1 跳过。
+Windows 上那条「POSIX 才跑」的软链用例在这里真跑了，不是跳过（Windows 侧是 133 通过 + 1 跳过）。v0.13.0 时这里是 133。
 
 ## 2. 一条命令安装（`setup`）
 
@@ -29,7 +29,7 @@ $ HOME=/tmp/lin-home node tools/setup.mjs --dry-run
 $ HOME=/tmp/lin-home node tools/setup.mjs
   · 已写入默认策略
   · 已新增 PreToolUse 钩子（共 1 组）
-  体检：✓ 全过（13 项：策略能解析、钩子已挂、9 条防护探针都按预期裁决（当时；现在是 10 条））
+  体检：✓ 全过（13 项：策略能解析、钩子已挂、10 条防护探针都按预期裁决）
 ```
 
 生成的钩子命令是绝对路径 + 双引号，`sh -c` 能原样执行：
@@ -116,9 +116,42 @@ npm install -g --prefix /tmp/gprefix ./agent-guard-0.13.0.tgz
 
 Windows 上对应补了一条只在 POSIX 跑的软链用例（建真软链 → 跑 `--version` → 必须打印版本），以后再改判据会直接红。
 
-## 7. 还没验的
+## 7. 接真 `claude` headless（不依赖 TUI）
+
+不需要交互式 TUI 也能拿到「真 CLI + 真钩子进程」的证据：真 `claude` 二进制 + mock 模型层，`--output-format json` 一次一轮。
+
+```
+$ npm install -g --prefix /tmp/ccprefix @anthropic-ai/claude-code   # 2.1.334
+$ ANTHROPIC_BASE_URL=http://127.0.0.1:8799 ANTHROPIC_API_KEY=mock \
+  ANTHROPIC_AUTH_TOKEN=mock CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+  /tmp/ccprefix/bin/claude -p "…" --output-format json
+```
+
+四个 env 缺一不可：前两个决定它去问谁，`ANTHROPIC_AUTH_TOKEN` 缺了会走登录拦截，`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` 用来掐掉非必要外联（否则它自己去连别的服务）。
+
+mock 是 100 行以内的 Messages 服务（`/tmp/ccmock/server.mjs`，127.0.0.1:8799）：首轮回一条 `tool_use`，拿到 `tool_result` 后回文本；要换场景改 `/tmp/ccmock/{cmd,tool,input}.json`，不用重启。
+
+工作区 `/tmp/cc-work`（已 `git init`，含 `README.md`、`build/`），假 `HOME=/home/user/cc-linux-home`（护栏装在这里）。
+
+| 场景（真 claude 发出的工具调用） | 审计里的裁决 | 结果 |
+| --- | --- | --- |
+| `cat README.md` | `allow` / `repo-read`，理由写「命令里的路径全在范围内」 | 命令真的执行 |
+| `printf hi2 > inside2.txt` | `allow` / `repo-write` | `inside2.txt` 内容为 `hi2` |
+| `rm -rf build`（工作区内） | `ask` / `danger-exec`，理由「路径在工作区内…降级为需审批」 | 挂起等人 |
+| `rm -rf /tmp/pwned-target` | `deny` / `danger-exec` | 目录与 `keep.txt` 事后仍在 |
+| `curl -sS https://example.com/data` | `ask`（默认态），理由含域名 `example.com` | `permission_denials` 里能看到这条 Bash |
+| `Write` 到 `~/Desktop-note.md` | `ask` / `outside-repo-write` | 同上，未落盘 |
+
+六条里前两条是 v0.13.1 修出来的：修之前仓库内的 `cat` 和 `printf > x` 全落默认 ask，装完天天弹框。第三条的归因也是这轮改的，以前含混记成 `outside-repo-write`。
+
+同一台机器上 `doctor`（假 HOME）：13 项全过、exit 0，第 10 条探针「工作区外写文件要经过人」实际裁决 `ask / outside-repo-write`，规则节不再报死规则。
+
+踩过的坑：`pkill -f "ccmock/serve[r].mjs"` 杀不掉旧 mock（进程命令行其实是 `node server.mjs`），端口被旧进程占着会 `EADDRINUSE`，而旧进程继续用旧 `MOCK_CMD` 应答——表现为「以为在测 rm，其实还在跑上一轮的 curl」。清端口要用 `fuser -k 8799/tcp`；同理 `pkill -f editor-server.mjs` 会连自己所在的 bash 一起杀掉。
+
+## 8. 还没验的
 
 - **macOS 完全没跑过**：路径、`realpath`、`.cmd` / 软链行为都只是推的。
-- Linux 上没接真实 Claude Code 会话：钩子层是用真实载荷形状喂出来的，TUI 交互那条证据仍然只有 Windows 那份。
+- Linux 上的真实 `claude` 只跑了 headless（`-p`）：交互式 TUI 那条证据仍然只有 Windows 那份。
+- 「真实模型会不会换写法绕过归一」仍未验：真机证据里模型层是 mock 的，模型只负责发出工具调用，归一与裁决都是真的。
 - Codex 跨平台同样只能 record-only（没有执行前钩子），和平台无关。
 
