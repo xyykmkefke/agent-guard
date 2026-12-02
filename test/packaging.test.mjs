@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -36,6 +36,16 @@ test('统一入口能跑：--help 退出 0，未知子命令透传给 guard CLI 
   const bad = spawnSync(process.execPath, [entry, 'definitely-not-a-command'], { encoding: 'utf8' });
   assert.ok(bad.stderr.includes('未知') || bad.stdout.includes('未知'), '未知子命令应给出人话提示');
   assert.notEqual(bad.status, 0, '未知子命令不能假装成功');
+});
+
+test('装成包之后提示语换成 agent-guard，而不是仓库里才有的 npm run', async () => {
+  const { isInstalledLayout, commandHints } = await import(pathToFileURL(path.join(root, 'tools', 'setup.mjs')).href);
+  assert.equal(isInstalledLayout('C:/x/node_modules/agent-guard'), true);
+  assert.equal(isInstalledLayout('C:/x/agent-guard'), false);
+  assert.equal(commandHints(true).editor, 'agent-guard editor');
+  assert.equal(commandHints(true).check, 'agent-guard check');
+  assert.equal(commandHints(true).uninstall, 'agent-guard setup --uninstall');
+  assert.equal(commandHints(false).check, 'npm run guard -- check');
 });
 
 test('npm pack 的产物清单：含运行所需、不含测试与临时文件', () => {

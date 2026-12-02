@@ -135,6 +135,7 @@ test('端到端：--dry-run 不落盘；真装写策略与钩子；再装幂等�
   assert.match(install.stdout, /已写入默认策略/);
   assert.match(install.stdout, /重启 Claude Code/);
   assert.match(install.stdout, /体检：✓ 全过/, '装完要立刻给出体检结论，不能只说"装好了"');
+  assert.match(install.stdout, /8 条防护探针都按预期裁决/, '结论里的探针条数必须跟着 doctor 实际条数走，不能写死旧数字');
   assert.ok(!install.stdout.includes('体检：✗'), '默认策略自身不该有缺口');
   assert.ok(fs.existsSync(paths.policy), '策略应落盘');
   const policyText = fs.readFileSync(paths.policy, 'utf8');

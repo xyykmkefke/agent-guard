@@ -110,7 +110,7 @@ function probes({ policyPath, cwd, home }) {
 
 function checkPolicy(policyPath) {
   if (!fs.existsSync(policyPath)) {
-    return { level: 'fail', title: '策略文件不存在', detail: policyPath, fix: 'npm run setup（会写一份默认策略）' };
+    return { level: 'fail', title: '策略文件不存在', detail: policyPath, fix: 'npm run setup（仓库内）或 agent-guard setup（安装包）——会写一份默认策略' };
   }
   const text = fs.readFileSync(policyPath, 'utf8');
   const parsed = parsePolicy(text);
@@ -128,7 +128,7 @@ function checkPolicy(policyPath) {
 
 function checkHook(settingsPath, policyPath) {
   if (!fs.existsSync(settingsPath)) {
-    return { level: 'fail', title: '没找到 Claude Code 设置', detail: settingsPath, fix: 'npm run setup 会创建它并写入钩子' };
+    return { level: 'fail', title: '没找到 Claude Code 设置', detail: settingsPath, fix: 'npm run setup（仓库内）或 agent-guard setup（安装包）会创建它并写入钩子' };
   }
   let settings;
   try {
@@ -140,7 +140,7 @@ function checkHook(settingsPath, policyPath) {
   const commands = groups.flatMap((group) => (group.hooks ?? []).map((hook) => hook.command)).filter(Boolean);
   const command = commands.find((item) => String(item).includes('--harness claude-code'));
   if (!command) {
-    return { level: 'fail', title: '钩子没挂上', detail: 'settings.json 里没有 agent-guard 的 PreToolUse 钩子', fix: 'npm run setup' };
+    return { level: 'fail', title: '钩子没挂上', detail: 'settings.json 里没有 agent-guard 的 PreToolUse 钩子', fix: 'npm run setup（仓库内）或 agent-guard setup（安装包）' };
   }
   const group = groups.find((item) => (item.hooks ?? []).some((hook) => hook.command === command));
   const hook = group?.hooks?.find((item) => item.command === command);
@@ -173,7 +173,7 @@ function checkHook(settingsPath, policyPath) {
     problems.push(`钩子 timeout 只有 ${hook.timeout}s，内核读策略 + 写审计一般要 1s 以上`);
   }
   if (problems.length) {
-    return { level: 'warn', title: '钩子挂了，但有对不上的地方', detail: problems.join('；'), fix: 'npm run setup（幂等，会修正本项目的钩子）' };
+    return { level: 'warn', title: '钩子挂了，但有对不上的地方', detail: problems.join('；'), fix: 'npm run setup（仓库内）或 agent-guard setup（安装包），幂等，会修正本项目的钩子' };
   }
   return { level: 'ok', title: '钩子已挂上', detail: `node: ${nodePath ?? '未识别'} · 策略: ${policyInHook ?? '未识别'}` };
 }
@@ -318,3 +318,4 @@ export function formatDoctor(report) {
   }
   return lines.join('\n');
 }
+

@@ -199,18 +199,30 @@ function resolvePaths(argv) {
   };
 }
 
+export function isInstalledLayout(rootPath = ROOT) {
+  return rootPath.replace(/\\/g, '/').split('/').includes('node_modules');
+}
+
+// 装成包之后没有 npm scripts，只有 bin；提示语必须跟着换。
+export function commandHints(installed = isInstalledLayout()) {
+  return installed
+    ? { editor: 'agent-guard editor', check: 'agent-guard check', label: 'agent-guard label', setup: 'agent-guard setup', uninstall: 'agent-guard setup --uninstall' }
+    : { editor: 'npm run editor', check: 'npm run guard -- check', label: 'npm run guard -- label', setup: 'npm run setup', uninstall: 'npm run uninstall' };
+}
+
 function printNextSteps(paths) {
+  const hints = commandHints();
   console.log('');
   console.log('下一步：');
   console.log('  1) 打开可视化编辑器（推荐这个：点完直接写进真实策略，写前自动备份）：');
-  console.log('     npm run editor');
+  console.log(`     ${hints.editor}`);
   console.log(`     离线/不想起服务时，双击这个单文件也能点，但保存是下载：${EDITOR_PATH}`);
   console.log(`  2) 在编辑器里点掉「这些目录可读、这些可改」，检查顶部「体检」面板的 ✗ 项，按「保存到 guard.policy」（${paths.policy}）`);
   console.log('  3) 重启 Claude Code 会话，钩子才会生效（Claude Code 只在启动时读 settings.json）');
   console.log('');
   console.log('先别急着拦。建议先只看几天：');
-  console.log('  npm run guard -- check            # 回放历史调用：会拦多少、误拦率多少');
-  console.log('  npm run guard -- label            # 生成标注模板，填 block/pass 后算人工误拦率');
+  console.log(`  ${hints.check}            # 回放历史调用：会拦多少、误拦率多少`);
+  console.log(`  ${hints.label}            # 生成标注模板，填 block/pass 后算人工误拦率`);
 }
 
 function doStatus(paths) {
@@ -223,8 +235,9 @@ function doStatus(paths) {
   console.log(`  策略文件：${policyExists ? '有' : '没有'}  ${paths.policy}`);
   console.log(`  审计日志：${logLines(paths.log)} 条  ${paths.log}`);
   console.log('');
-  if (!installed) console.log('要装：npm run setup');
-  else console.log('看效果：npm run guard -- check；不想用了：npm run uninstall');
+  const hints = commandHints();
+  if (!installed) console.log(`要装：${hints.setup}`);
+  else console.log(`看效果：${hints.check}；不想用了：${hints.uninstall}`);
   return 0;
 }
 
@@ -316,7 +329,8 @@ function printInstallCheck(paths) {
   const bad = items.filter((item) => item.level !== 'ok');
   console.log('');
   if (bad.length === 0) {
-    console.log(`体检：✓ 全过（${items.length} 项：策略能解析、钩子已挂、六条防护探针都按预期裁决）`);
+    const probeCount = report.sections.find((section) => section.name === '防护')?.items.length ?? 0;
+    console.log(`体检：✓ 全过（${items.length} 项：策略能解析、钩子已挂、${probeCount} 条防护探针都按预期裁决）`);
     return;
   }
   console.log(`体检：${report.level === 'fail' ? '✗ 有缺口' : '⚠ 有警告'}（${bad.length}/${items.length} 项要处理）`);

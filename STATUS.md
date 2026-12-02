@@ -6,6 +6,14 @@
 
 ## 阶段
 
+- **v0.12.4 干净机器安装演练 + 装成包能用（2026-12-02）**
+  - 之前的验证都发生在已经装好的机器上，这次用临时 `HOME` / `USERPROFILE` 从零走一遍：本地 clone（只含 tracked 文件）→ `npm run setup --dry-run` → 真装 → `doctor` → 再装一次 → `--uninstall`。
+  - 结果：dry-run 不落盘；真装写策略 + 1 组钩子，体检 12 项全 ✓；重复安装 `settings.json` 哈希不变（幂等）；卸载只摘 guard 钩子，`settings.json` 回到 `{}`，策略与审计按设计保留并在输出里说清楚。
+  - **抓到真问题**：装完结论里写死「六条防护探针」，实际已是 8 条。改为按 `doctor` 返回的探针条数生成，并加断言防再写死。
+  - `npm pack`（134.6 KB / 33 文件）装进干净项目：两个 bin 都在，`agent-guard setup` 能写策略与钩子、`doctor` 全过；又用 `npm i -g --prefix <临时前缀>` 验证全局安装布局。
+  - **抓到第二个真问题**：装成包后的提示语仍是仓库版的 `npm run editor` / `npm run guard -- check` / `npm run uninstall`，照敲会失败。新增 `isInstalledLayout` / `commandHints`，按 `node_modules` 布局自动切成 `agent-guard editor|check|label|setup --uninstall`；doctor 的「去装一下」建议同时给出仓库与安装包两种写法。测试新增一条覆盖两种布局。
+  - README §0 补上第二条装法（tarball / GitHub 直装）与 `agent-guard …` 命令对照。
+  - 测试 123 全过（+1 布局提示；并发审计用例本轮偶发 worker exit 1，单跑与重跑均通过，未改实现）。
 - **v0.12.3 本机策略补齐，体检做到「全过」（2026-12-02）**
   - 本机 `~/.guard/guard.policy` 已由人在编辑器里保存：新增 `preset-rm-recursive`（`commands = ["rm -f -r"]` + `except_paths = ["${PROJECT}/**"]`），旧 `danger-exec` 的 `/tmp*` 写法保留不影响结果（更具体的 deny 先命中）。写盘前自动备份，`guard doctor` 从 2 ✗ / exit 2 变成全 ✓ / exit 0。
   - 体检补第 8 条探针「凭据目录不该被 agent 写」：`touch ~/.ssh/guard-write-probe` 必须被 `secret-write` 拒。这样 `secret-write` 不会因为审计里没遇到写入而被误判成死规则。

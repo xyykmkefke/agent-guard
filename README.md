@@ -6,24 +6,33 @@
 
 ## 0. 五分钟上手（给第一次用的人）
 
-装、配、看三步，全部在仓库目录里跑（还没发 npm 包，得先有这份代码）。不满意就一条命令撤掉。
+装、配、看三步。两条装法，命令只差一个前缀：仓库里用 `npm run …`，装成包之后用 `agent-guard …`（npm 尚未发布，先用 tarball 或 GitHub 直装）。不满意都有一条撤销命令。
 
 **第一步 · 装（一条命令，改什么都先说清楚）**
 
 ```bash
+# A. 仓库里（clone 之后）
 npm run setup --dry-run   # 先看它打算改什么，不落盘
 npm run setup             # 真装
+
+# B. 装成包（没发布 npm 之前的两种来源）
+npm i -g github:xyykmkefke/agent-guard   # 或 npm i -g ./agent-guard-0.12.3.tgz
+agent-guard setup --dry-run
+agent-guard setup
 ```
 
 它只做三件事：检查 Node 版本（<20 直接退出，不改任何文件）；把默认策略写到 `~/.guard/guard.policy`（**已存在就不动**，`--force` 才覆盖）；把一条 `PreToolUse` 钩子合并进 `~/.claude/settings.json`——写前备份成 `settings.json.bak-<时间戳>`，重复跑结果不变，你自己已有的钩子一个不动。
 
-装完它会立刻体检一次（只读），最后一行就是结论：`体检：✓ 全过（10 项…）`，或者指出哪条防护没生效。不想看就加 `--no-doctor`。
+装完它会立刻体检一次（只读），最后一行就是结论：`体检：✓ 全过（… 项…）`，或者指出哪条防护没生效。不想看就加 `--no-doctor`。
 
 **第二步 · 配（不想读 TOML 就点格子，点完直接落盘）**
 
 ```bash
-npm run editor        # 启动本地编辑器并打开浏览器（默认 http://127.0.0.1:8788/）
+npm run editor        # 仓库里
+agent-guard editor    # 装成包之后
 ```
+
+启动本地编辑器并打开浏览器（默认 http://127.0.0.1:8788/）。
 
 这一版页面读写的就是你真实的 `~/.guard/guard.policy`：矩阵里点「可读 / 可改」、预设里点命令/域名/变量，按「应用到策略」后右栏立刻用历史调用复算影响，满意就按「保存到 guard.policy」直接写盘（写前自动备份成 `guard.policy.bak-<时间戳>`；有解析错误会拒绝写入并标出行号）。
 
@@ -39,6 +48,8 @@ npm run setup:status                 # 钩子装了没、策略在哪、审计�
 npm run guard -- check               # 用历史调用回放：会拦多少、疑似误拦多少
 npm run guard -- run --harness claude-code < evt.json   # 拿一条真实事件看裁决与退出码
 ```
+
+装成包之后把前缀换掉即可：`agent-guard doctor` / `agent-guard setup --status` / `agent-guard check` / `agent-guard run …`。
 
 `doctor` 是这一版最该先跑的一条：它不读规则文本猜，而是拿探针真问内核，所以"规则写了但被更具体的规则挡住"这种问题也会暴露。退出码 0 全过 / 1 有警告 / 2 有缺口，可以直接接 CI；页面上也有同一份结论（顶部「体检」面板）。
 
@@ -64,7 +75,7 @@ npm run setup -- --force   # 想重置默认策略
 
 ## 2. 状态
 
-**进行中 · v0.12.3 本机体检全绿**（2026-12-02）：本机策略补上跨平台强删规则后，`guard doctor` 8 条探针全 ✓、退出码 0。体检新增「凭据目录不该被 agent 写」（`touch ~/.ssh/…` 必须被 `secret-write` 拒）；死规则口径也改了——放行规则从未命中的只提示，不再拉高退出码（它只是没打开的门），只有 `deny`/`ask` 从没命中才算警告。同期 v0.12.2 把编辑器默认草案改成构建时从 `examples/guard.policy` 注入（不再手抄两份），并新增 `npm run test:hook`（6 条钩子层载荷，覆盖 `echo $TOKEN`、`${VAR}`、读/写方向）。策略写法见 `docs/策略文件说明.md` §4.2；真机与钩子层结论见 `docs/真机实测-ClaudeCode.md`。
+**进行中 · v0.12.4 干净机器安装演练 + 装成包能用**（2026-12-02）：用临时 `HOME` 从零跑过一遍「clone → `setup` → `doctor` → 再 `setup` → `uninstall`」，装完 12 项全过、重复跑 `settings.json` 哈希不变、卸载只摘自己的钩子；抓到并修掉装完结论里写死的「六条防护探针」（现在按 doctor 实际条数生成）。另外把 tarball 装进干净项目、再装到临时全局前缀，验证 `agent-guard setup/editor/check/doctor` 都能用；发现装成包后提示语仍在教人敲 `npm run editor` / `npm run guard`，已按布局自动换成 `agent-guard …`，doctor 的修复建议同时给出两种写法。`npm test` 123 项全过。安装两条路见 §0。
 
 ## 3. 依赖与运行环境
 
@@ -75,7 +86,7 @@ npm run setup -- --force   # 想重置默认策略
 ## 4. 运行方式
 
 ```bash
-npm test                 # 122 项：内核 / 解析器 / 审计链（含锚点与并发）/ 审批队列 / 适配器 / 编辑器 / 本地服务 / 预设 / 打包 / CLI 端到端
+npm test                 # 123 项：内核 / 解析器 / 审计链（含锚点与并发）/ 审批队列 / 适配器 / 编辑器 / 本地服务 / 预设 / 打包 / CLI 端到端
 npm run test:real        # 真机：真实 Claude Code CLI + 本地 mock 模型，跑 allow/deny/wrap-deny/ask/read-deny 五场景（无 CLI 时自动跳过）
 npm run test:hook        # 钩子层：直接按 PreToolUse 协议喂 6 条载荷，核对退出码/命中规则/审计（覆盖 env 展开与读/写方向）
 npm run doctor           # 体检：策略能否解析、钩子挂没挂、关键防护是否真生效、审计链完不完整（只读）
@@ -211,6 +222,7 @@ npm run build:editor     # ② 重新生成 dist/guard-editor.html（已入库�
 ## 7. 日期
 
 创建 2026-12-01，最后更新 2026-12-02。
+
 
 
 
