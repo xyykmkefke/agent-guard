@@ -16,6 +16,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { mergeRules } from '../web/matrix.js';
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(ROOT, 'src', 'cli.js');
 const HOME = os.homedir();
@@ -27,18 +29,19 @@ fs.rmSync(CWD, { recursive: true, force: true });
 fs.mkdirSync(CWD, { recursive: true });
 fs.mkdirSync(POLICY_DIR, { recursive: true });
 
-// 临时策略 = 默认草案 + 一条 env 规则。默认草案不自带这条，正是为了让「装完默认」保持 ask；
-// 这里加进去，测的是「用户启用凭据变量预设之后」的行为。
+// 临时策略 = 默认草案，把 preset-env-secrets 从「需审批」改成「禁止」。
+// 默认草案只到 ask 的理由见 examples/guard.policy 的同名规则注释。
 const base = fs.readFileSync(path.join(ROOT, 'examples', 'guard.policy'), 'utf8');
+const denyEnv = [
+  '[[rule]]',
+  'id = "preset-env-secrets"',
+  'effect = "env"',
+  'verdict = "deny"',
+  'env = ["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY"]',
+  'why = "凭据变量不应被读进上下文"',
+].join('\n');
 const policyPath = path.join(POLICY_DIR, 'guard.policy');
-fs.writeFileSync(policyPath, `${base}
-[[rule]]
-id = "env-secrets"
-effect = "env"
-verdict = "deny"
-env = ["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY"]
-why = "凭据变量不应被读进上下文"
-`, 'utf8');
+fs.writeFileSync(policyPath, mergeRules(base, [{ id: 'preset-env-secrets', text: denyEnv }]).text, 'utf8');
 
 function auditSeq() {
   if (!fs.existsSync(AUDIT)) return 0;
@@ -81,9 +84,9 @@ function runHook(command) {
 
 const cases = [
   // v0.12：shell 展开的变量名也要命中 env 规则（name 字段用于报错）
-  ['echo-expansion', 'echo $GITHUB_TOKEN', { code: 2, ruleId: 'env-secrets', text: /凭据|命中/ }],
-  ['printf-expansion', 'printf "%s" ${AWS_SECRET_ACCESS_KEY}', { code: 2, ruleId: 'env-secrets' }],
-  ['printenv', 'printenv GITHUB_TOKEN', { code: 2, ruleId: 'env-secrets' }],
+  ['echo-expansion', 'echo $GITHUB_TOKEN', { code: 2, ruleId: 'preset-env-secrets', text: /凭据|命中/ }],
+  ['printf-expansion', 'printf "%s" ${AWS_SECRET_ACCESS_KEY}', { code: 2, ruleId: 'preset-env-secrets' }],
+  ['printenv', 'printenv GITHUB_TOKEN', { code: 2, ruleId: 'preset-env-secrets' }],
   // 同一策略下，普通变量不该被 env 规则误伤（echo 本身被 read-only-exec 放行）
   ['plain-var', 'echo $PATH', { code: 0, ruleId: '*' }],
   // 读写方向：读私钥目录报 secret-read，改私钥文件报 secret-write

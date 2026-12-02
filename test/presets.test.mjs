@@ -30,7 +30,7 @@ test('每条预设生成的规则都能被策略解析器接受', () => {
     for (const state of ['allow', 'ask', 'deny']) {
       const block = Presets.presetBlock(item, state);
       assert.ok(block, `${item.id} 的 ${state} 应生成规则块`);
-      const parsed = parsePolicy(`${basePolicy}\n${block}\n`);
+      const parsed = parsePolicy(Matrix.mergeRules(basePolicy, [{ id: Presets.presetRuleId(item), text: block }]).text);
       assert.equal(parsed.ok, true, `${item.id}/${state} 解析失败：${JSON.stringify(parsed.errors)}`);
       const rule = parsed.policy.rules.find((candidate) => candidate.id === Presets.presetRuleId(item));
       assert.ok(rule, `${item.id} 的规则没进策略`);
@@ -101,6 +101,12 @@ test('等价规则提示：告诉界面哪条预设已被别的规则覆盖', ()
   assert.equal(notes['net-ask'], undefined, '草案里没有覆盖任意域名的规则');
 });
 
+test('默认草案把凭据变量预设显式写成「需审批」：面板读回 ask，不是「没配」', () => {
+  const parsed = parsePolicy(basePolicy).policy;
+  assert.equal(Presets.statesFromPolicy(parsed)['env-secrets'], 'ask');
+  assert.equal(Presets.equivalentRules(parsed)['env-secrets'], undefined, '同 id 不算「被别的规则覆盖」');
+});
+
 test('环境变量预设：printenv 与 echo $K 都按变量名命中（值看不见，但名字在命令行上）', () => {
   const text = apply(basePolicy, { 'env-secrets': 'deny' }).text;
 
@@ -160,10 +166,10 @@ test('自定义规则：三种类型都能生成合法策略，域名会被收�
 
   const cmd = Presets.customBlock({ type: 'exec', value: '  curl  ', verdict: 'deny' }, Presets.nextCustomId(start, 'exec'));
   const net = Presets.customBlock({ type: 'net', value: 'https://Tracker.Example.com/x?a=1', verdict: 'ask' }, Presets.nextCustomId({ rules: [...start.rules, { id: cmd && 'custom-exec-1' }] }, 'net'));
-  const env = Presets.customBlock({ type: 'env', value: 'AWS_SECRET_ACCESS_KEY', verdict: 'allow' }, 'custom-env-1');
+  const env = Presets.customBlock({ type: 'env', value: 'CI_DEPLOY_TOKEN', verdict: 'allow' }, 'custom-env-1');
   assert.ok(cmd.includes('commands = ["curl"]'), '命令类型要写进 commands，多余空白被压掉');
   assert.ok(net.includes('domains = ["tracker.example.com"]'), '域名要去协议/路径并转小写');
-  assert.ok(env.includes('env = ["AWS_SECRET_ACCESS_KEY"]'));
+  assert.ok(env.includes('env = ["CI_DEPLOY_TOKEN"]'));
 
   const text = `${basePolicy}\n${cmd}\n${net}\n${env}\n`;
   const parsed = parsePolicy(text);
@@ -177,12 +183,12 @@ test('自定义规则：三种类型都能生成合法策略，域名会被收�
   assert.equal(netHit.verdict, 'ask');
   assert.equal(netHit.ruleId, 'custom-net-1');
 
-  const envHit = judge(text, { tool: 'Bash', input: { command: 'printenv AWS_SECRET_ACCESS_KEY' } });
+  const envHit = judge(text, { tool: 'Bash', input: { command: 'printenv CI_DEPLOY_TOKEN' } });
   assert.equal(envHit.verdict, 'allow');
 
   const readBack = Presets.customRules(parsed.policy);
   assert.equal(readBack.length, 3);
-  assert.deepEqual(readBack.map((rule) => rule.value), ['curl', 'tracker.example.com', 'AWS_SECRET_ACCESS_KEY']);
+  assert.deepEqual(readBack.map((rule) => rule.value), ['curl', 'tracker.example.com', 'CI_DEPLOY_TOKEN']);
 
   assert.equal(Presets.findDuplicate(parsed.policy, { type: 'exec', value: 'curl', verdict: 'deny' }), 'custom-exec-1');
   assert.equal(Presets.findDuplicate(parsed.policy, { type: 'exec', value: 'curl', verdict: 'allow' }), null, '同一命令但裁决不同不算重复');

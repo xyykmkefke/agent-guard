@@ -86,7 +86,7 @@ export const PRESET_GROUPS = [
       {
         id: 'env-secrets',
         label: '凭据类变量',
-        detail: '`printenv KEY` / `env` 这类显式读取按变量名命中；`echo $KEY` 走 shell 展开，内核看不到变量名',
+        detail: '`printenv KEY`、`env`、`echo $KEY` / `${KEY}` 三种入口都按变量名命中，值本身不读；默认草案已带这一条（需审批），点成禁止就是硬拒',
         effect: 'env',
         verdict: 'deny',
         env: [
@@ -190,7 +190,9 @@ export function equivalentRules(policy, items = PRESET_ITEMS) {
 export function changedItems(states, applied) {
   const changed = [];
   for (const item of PRESET_ITEMS) {
-    const to = states?.[item.id] ?? 'default';
+    const to = states?.[item.id];
+    // 没写的项等于「这次不改」，不是「改回默认」——半张状态表不该顺手删规则。
+    if (to === undefined) continue;
     const from = applied?.[item.id] ?? 'default';
     if (to !== from) changed.push({ item, from, to });
   }
@@ -205,7 +207,10 @@ export function applyStates(text, states, Matrix, parsePolicy) {
   const removals = [];
   const blocks = [];
   for (const item of PRESET_ITEMS) {
-    const state = states?.[item.id] ?? 'default';
+    const state = states?.[item.id];
+    // 没写的项不动：只拿到半张状态表时，最安全的解释是「这次没改这条」，
+    // 而不是「把它删回默认」——后者会静默删掉默认草案自带的规则。
+    if (state === undefined) continue;
     if (state === 'default') {
       removals.push(presetRuleId(item));
       continue;

@@ -90,7 +90,7 @@ test('保存策略：先备份旧版、再原子替换；非法策略 400 且不
     assert.equal(saved.status, 200, await saved.clone().text());
     const result = await saved.json();
     assert.equal(result.ok, true);
-    assert.equal(result.rules, 10, '样例 9 条 + 新增 1 条');
+    assert.equal(result.rules, 11, '样例 10 条 + 新增 1 条');
     assert.ok(result.backup && fs.existsSync(result.backup), '写前必须留下备份');
     assert.equal(fs.readFileSync(policyPath, 'utf8'), next);
 

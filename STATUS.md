@@ -6,6 +6,14 @@
 
 ## 阶段
 
+- **v0.12.5 默认策略把凭据变量显式写成「需审批」，顺带修两处接口锐边（2026-12-02）**
+  - `examples/guard.policy` 新增一条 `preset-env-secrets`（`effect = "env"`、`verdict = "ask"`、8 个常见凭据变量名）。id 直接用编辑器预设的 id，面板 `statesFromPolicy` 读回就是「需审批」——否则会出现「面板显示没配、策略其实已生效」的老坑。
+  - **为什么不默认 deny**：`curl -H "Authorization: Bearer $OPENAI_API_KEY"`、`psql $DATABASE_URL` 这类正常调用也把变量名摆在命令行上，一律硬拒会逼人把整条护栏关掉。诚实说明也写进策略注释：这条的作用是让界面与审计能指认它，不新增拦截强度（没它时本来就落到默认 ask）；要硬拒在面板点「禁止」，`hook-check` 就按 deny 版本测。
+  - 顺带修掉 `applyStates` / `changedItems` 的锐边：状态表里**没写**的项现在按「这次不改」处理，不再当成「删回默认」——拿半张状态表调接口不会静默删掉默认规则。补测试锁定。
+  - `tools/hook-check.mjs` 改为用 `mergeRules` 整块替换同名规则（默认草案已自带这条，再追加会撞重复 id）；3 条 env 场景的期望规则名同步成 `preset-env-secrets`。
+  - 文案订正：`web/presets.js` 里「`echo $KEY` 内核看不到变量名」的旧说法（v0.12.0 起已经能按名字命中）、README 预设边界段、`docs/策略文件说明.md` §4.2（新增默认为何是 ask 的取舍）、`docs/G1-裁决内核.md` 第 7 条边界（含测试数与预设条数订正）。
+  - 预设用例调整：自定义 env 规则改用不在默认名单的 `CI_DEPLOY_TOKEN`（默认名单内的变量在具体度相同时 ask 会赢，allow 本来就压不过，不该拿它当「allow 生效」的证据）。
+  - 测试 125 全过（+2：默认草案命中 `preset-env-secrets` 且是显式 ask；面板状态读回 ask）。
 - **v0.12.4 干净机器安装演练 + 装成包能用（2026-12-02）**
   - 之前的验证都发生在已经装好的机器上，这次用临时 `HOME` / `USERPROFILE` 从零走一遍：本地 clone（只含 tracked 文件）→ `npm run setup --dry-run` → 真装 → `doctor` → 再装一次 → `--uninstall`。
   - 结果：dry-run 不落盘；真装写策略 + 1 组钩子，体检 12 项全 ✓；重复安装 `settings.json` 哈希不变（幂等）；卸载只摘 guard 钩子，`settings.json` 回到 `{}`，策略与审计按设计保留并在输出里说清楚。

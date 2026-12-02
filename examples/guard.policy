@@ -76,6 +76,23 @@ commands = ["rm -f -r", "git push -f", "git reset --hard", "git clean -f", "shut
 except_paths = ["${PROJECT}/**"]
 why = "破坏性或不可逆的命令；工作区内部的 rm -rf 不在此列，降级为默认 ask"
 
+# ---- 凭据变量：显式挂起（不是「碰巧落到默认 ask」） ----
+# 只认写死的名字；内核不读值，只看命令行上出现的变量名。
+# id 用编辑器预设的 id（preset-env-secrets），这样面板读回的状态就是「需审批」，
+# 而不是「看上去没配、实际已生效」。
+# 为什么默认不是 deny：`curl -H "Authorization: Bearer $OPENAI_API_KEY"` 这类
+# 正常调用也会带变量名，一律硬拒会逼人把整条护栏关掉。想硬拒，在编辑器里
+# 把「凭据类变量」点成禁止即可。
+# 诚实说明：这条的作用是让审计和界面能指认它，不新增拦截强度——没配它时
+# 本来也落到默认 ask。真正的硬边界要显式点成 deny。
+
+[[rule]]
+id = "preset-env-secrets"
+effect = "env"
+verdict = "ask"
+env = ["AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "NPM_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "DATABASE_URL"]
+why = "凭据变量被显式读走就等于泄露；先让人看一眼"
+
 # ---- 网络：只放行包管理与代码托管 ----
 
 [[rule]]

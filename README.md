@@ -75,7 +75,9 @@ npm run setup -- --force   # 想重置默认策略
 
 ## 2. 状态
 
-**进行中 · v0.12.4 干净机器安装演练 + 装成包能用**（2026-12-02）：用临时 `HOME` 从零跑过一遍「clone → `setup` → `doctor` → 再 `setup` → `uninstall`」，装完 12 项全过、重复跑 `settings.json` 哈希不变、卸载只摘自己的钩子；抓到并修掉装完结论里写死的「六条防护探针」（现在按 doctor 实际条数生成）。另外把 tarball 装进干净项目、再装到临时全局前缀，验证 `agent-guard setup/editor/check/doctor` 都能用；发现装成包后提示语仍在教人敲 `npm run editor` / `npm run guard`，已按布局自动换成 `agent-guard …`，doctor 的修复建议同时给出两种写法。`npm test` 123 项全过。安装两条路见 §0。
+**进行中 · v0.12.5 默认策略把凭据变量显式写成「需审批」**（2026-12-02）：`examples/guard.policy` 新增 `preset-env-secrets` 一条，覆盖 `GITHUB_TOKEN` / `AWS_SECRET_ACCESS_KEY` 等 8 个常见凭据变量名，裁决 `ask`。用编辑器预设的 id 写，是为了面板读回的状态就是「需审批」，而不是「看上去没配、实际已生效」。为什么不默认 `deny`：`curl -H "Authorization: Bearer $OPENAI_API_KEY"`、`psql $DATABASE_URL` 这类正常调用也把变量名摆在命令行上，一律硬拒会逼人把整条护栏关掉；想硬拒，面板点一下「禁止」即可。同时修掉两处接口问题：`applyStates` / `changedItems` 现在把「没写的项」当「这次不改」，不会因为拿到半张状态表就把默认规则删掉；`hook-check` 改为整块替换同名规则，不再追加重复 id。预设说明、README、`docs/策略文件说明.md` §4.2 与 `docs/G1-裁决内核.md` 里「`echo $TOKEN` 内核看不见」的旧说法一并订正。`npm test` 125 项全过。
+
+**已交付 · v0.12.4 干净机器安装演练 + 装成包能用**（2026-12-02）：用临时 `HOME` 从零跑过一遍「clone → `setup` → `doctor` → 再 `setup` → `uninstall`」，装完 12 项全过、重复跑 `settings.json` 哈希不变、卸载只摘自己的钩子；抓到并修掉装完结论里写死的「六条防护探针」（现在按 doctor 实际条数生成）。另外把 tarball 装进干净项目、再装到临时全局前缀，验证 `agent-guard setup/editor/check/doctor` 都能用；发现装成包后提示语仍在教人敲 `npm run editor` / `npm run guard`，已按布局自动换成 `agent-guard …`，doctor 的修复建议同时给出两种写法。安装两条路见 §0。
 
 ## 3. 依赖与运行环境
 
@@ -86,7 +88,7 @@ npm run setup -- --force   # 想重置默认策略
 ## 4. 运行方式
 
 ```bash
-npm test                 # 123 项：内核 / 解析器 / 审计链（含锚点与并发）/ 审批队列 / 适配器 / 编辑器 / 本地服务 / 预设 / 打包 / CLI 端到端
+npm test                 # 125 项：内核 / 解析器 / 审计链（含锚点与并发）/ 审批队列 / 适配器 / 编辑器 / 本地服务 / 预设 / 打包 / CLI 端到端
 npm run test:real        # 真机：真实 Claude Code CLI + 本地 mock 模型，跑 allow/deny/wrap-deny/ask/read-deny 五场景（无 CLI 时自动跳过）
 npm run test:hook        # 钩子层：直接按 PreToolUse 协议喂 6 条载荷，核对退出码/命中规则/审计（覆盖 env 展开与读/写方向）
 npm run doctor           # 体检：策略能否解析、钩子挂没挂、关键防护是否真生效、审计链完不完整（只读）
@@ -194,7 +196,7 @@ npm run build:editor     # ② 重新生成 dist/guard-editor.html（已入库�
 
 矩阵的两个诚实细节：**格子初始状态来自内核**（拿探针路径问一次当前策略，不是写死的默认值）；**行与行会重叠**（桌面天然包含项目根、`**` 兜底覆盖全部），所以每行标了「连带覆盖：××」，给桌面设 `禁止` 会真的把项目文件一起禁掉——合并后会立刻重读矩阵，把连带结果摆在眼前。
 
-预设的三个诚实边界：`sudo` / `env` / `timeout` 这类包装器会先被剥掉，所以没有「sudo」单独一项（规则看到的是被包住的真实命令）；环境变量只认写死的名字，`printenv TOKEN` 能命中、`echo $TOKEN` 走 shell 展开后看不到变量名；`**` 兜底会把所有域名/命令一起卷进来，界面上标了「连带」。
+预设的三个诚实边界：`sudo` / `env` / `timeout` 这类包装器会先被剥掉，所以没有「sudo」单独一项（规则看到的是被包住的真实命令）；环境变量只认写死的名字，但 `printenv TOKEN`、`env`、`echo $TOKEN`、`${TOKEN}` 三种入口都按变量名命中（值本身不读），默认草案带一条「需审批」的 `env-secrets`——不默认硬拒是因为 `curl -H "Authorization: Bearer $OPENAI_API_KEY"` 这种正常调用也带变量名，硬拒会逼人把整条护栏关掉，想硬拒点一下预设即可；`**` 兜底会把所有域名/命令一起卷进来，界面上标了「连带」。
 
 零外部请求，断网可用。内置的是一份**演示策略**（比 `examples/guard.policy` 多 env 与 MCP 例子），「恢复默认策略」只还原它，不会碰你的磁盘文件。
 

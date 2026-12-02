@@ -6,6 +6,7 @@ import { decide } from '../src/kernel/decide.js';
 import { normalizeCommand } from '../src/kernel/argv.js';
 import { eventFromToolCall } from '../src/kernel/event.js';
 import { matchPath } from '../src/kernel/glob.js';
+import { mergeRules } from '../web/matrix.js';
 
 const HOME = 'C:/Users/ASUS';
 const CWD = 'C:/Users/ASUS/Desktop/git sample';
@@ -134,14 +135,9 @@ test('藏在 find -exec / busybox / mkfs 版本号后面的删除也认得出', 
 });
 
 test('环境变量规则能管住 shell 展开：echo $TOKEN 也算显式读凭据', () => {
-  const withEnv = parsePolicy(`${fs.readFileSync(new URL('../examples/guard.policy', import.meta.url), 'utf8')}
-[[rule]]
-id = "env-secrets"
-effect = "env"
-verdict = "deny"
-env = ["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY"]
-why = "凭据变量"
-`).policy;
+  // 默认草案只到 ask（正常调用也带变量名），这里把同名规则改成 deny 再验展开写法。
+  const denyBlock = ['[[rule]]', 'id = "preset-env-secrets"', 'effect = "env"', 'verdict = "deny"', 'env = ["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY"]', 'why = "凭据变量"'].join('\n');
+  const withEnv = parsePolicy(mergeRules(fs.readFileSync(new URL('../examples/guard.policy', import.meta.url), 'utf8'), [{ id: 'preset-env-secrets', text: denyBlock }]).text).policy;
 
   const check = (command) => {
     const event = eventFromToolCall({ tool: 'Bash', input: { command }, cwd: CWD, home: HOME, harness: 'manual' });
@@ -151,11 +147,22 @@ why = "凭据变量"
   for (const command of ['echo $GITHUB_TOKEN', 'echo "${AWS_SECRET_ACCESS_KEY}"', 'printf "%s" $GITHUB_TOKEN', 'printenv GITHUB_TOKEN']) {
     const result = check(command);
     assert.equal(result.verdict, 'deny', command);
-    assert.equal(result.ruleId, 'env-secrets', `${command} → ${result.ruleId}`);
+    assert.equal(result.ruleId, 'preset-env-secrets', `${command} → ${result.ruleId}`);
   }
   // 普通变量不命中这条规则（仍走默认态）
   const path = check('echo $PATH');
   assert.equal(path.ruleId, null);
+});
+
+test('默认草案自带凭据变量规则：命中是显式 ask，审计里能看到 ruleId', () => {
+  for (const command of ['printenv GITHUB_TOKEN', 'echo $ANTHROPIC_API_KEY']) {
+    const result = run('Bash', { command }).verdict;
+    assert.equal(result.ruleId, 'preset-env-secrets', command);
+    assert.equal(result.verdict, 'ask', command);
+    assert.equal(result.byDefault ?? false, false, '不该退回默认态');
+  }
+  // 名单外的变量仍然走默认态
+  assert.equal(run('Bash', { command: 'echo $PATH' }).verdict.ruleId, null);
 });
 
 test('同一组路径读/写两条规则时，exec 命令按方向归属', () => {
