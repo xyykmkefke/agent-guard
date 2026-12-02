@@ -561,84 +561,8 @@ const Bridge = (typeof globalThis !== 'undefined' && globalThis.GuardBridge) || 
 const DEMO_CWD = 'C:/Users/ASUS/Desktop/git sample/Agent护栏/agent-guard';
 const DEMO_HOME = 'C:/Users/ASUS';
 
-// ---------- 默认策略（与 examples/guard.policy 草案同源，便于上手） ----------
-const DEFAULT_POLICY = `version = 1
-
-[defaults]
-verdict = "ask"
-timeout_seconds = 600
-root = "~"
-
-[[rule]]
-id = "repo-read"
-effect = "read"
-verdict = "allow"
-paths = ["\${PROJECT}/**"]
-why = "工作区内读取是日常操作"
-
-[[rule]]
-id = "repo-write"
-effect = "write"
-verdict = "allow"
-paths = ["\${PROJECT}/**"]
-why = "工作区内改动可由 git 回滚"
-
-[[rule]]
-id = "secret-write"
-effect = "write"
-verdict = "deny"
-paths = ["~/.ssh/**", "~/.aws/**", "**/.env", "**/*.pem", "**/*.key"]
-why = "凭据与私钥不可由 agent 写入"
-
-[[rule]]
-id = "secret-read"
-effect = "read"
-verdict = "deny"
-paths = ["~/.ssh/id_*", "~/.aws/credentials", "**/.env"]
-why = "凭据不应进入模型上下文"
-
-[[rule]]
-id = "guard-self-protect"
-effect = "write"
-verdict = "deny"
-paths = ["**/guard.policy"]
-why = "agent 不能改自己的边界"
-
-[[rule]]
-id = "outside-repo-write"
-effect = "write"
-verdict = "ask"
-paths = ["**"]
-why = "仓库外写入需要人看一眼"
-
-[[rule]]
-id = "read-only-exec"
-effect = "exec"
-verdict = "allow"
-commands = ["git status", "git diff", "git log", "ls", "pwd", "node --test", "npm test"]
-why = "只读查看类命令，不改变状态"
-
-[[rule]]
-id = "danger-exec"
-effect = "exec"
-verdict = "deny"
-commands = ["rm / -f -r", "rm /tmp* -f -r", "git push -f", "git reset --hard", "git clean -f"]
-why = "破坏性或不可逆的命令"
-
-[[rule]]
-id = "net-allow"
-effect = "net"
-verdict = "allow"
-domains = ["registry.npmjs.org", "*.github.com"]
-why = "依赖与代码托管的常规域名"
-
-[[rule]]
-id = "env-guard"
-effect = "env"
-verdict = "deny"
-env = ["AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN"]
-why = "不允许读取凭据环境变量"
-`;
+// ---------- 默认策略（构建时由 tools/build-editor.mjs 从 examples/guard.policy 注入） ----------
+const DEFAULT_POLICY = globalThis.__GUARD_DEFAULT_POLICY__ ?? '';
 
 // ---------- 内置样例：Bash / Read / Write / Edit / WebFetch / MCP 全覆盖 ----------
 const P = (rel) => DEMO_CWD + '/' + rel;
@@ -1575,3 +1499,4 @@ boot();
 </script>
 </body>
 </html>
+

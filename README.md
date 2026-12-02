@@ -64,7 +64,7 @@ npm run setup -- --force   # 想重置默认策略
 
 ## 2. 状态
 
-**进行中 · v0.12.1 读/写方向 + 凭据变量**（2026-12-02）：`env` 规则原先只认 `printenv TOKEN` / `env TOKEN` 这种把变量名写在参数里的写法；现在 shell 展开的 `echo $GITHUB_TOKEN`、`printf "%s" ${AWS_SECRET_ACCESS_KEY}` 也按变量名命中——值看不见，但变量名在命令行上明明白白，`echo $PATH` 不受影响。exec 事件会先判断这条命令是读还是写（写类程序 + `>`/`>>` 重定向），路径规则按方向加权；默认策略的 `secret-read` 同时覆盖整个 `~/.ssh/**`、`~/.aws/**`，于是 `ls ~/.ssh` 归 `secret-read`、`touch ~/.ssh/x` 归 `secret-write`。方向只影响规则归属与同分优先级，不放宽 `deny`/`ask`。`npm test` 121 项全过。阶段与下一步见 `STATUS.md`；策略写法见 `docs/策略文件说明.md` §4.2；实测过程见 `docs/真机实测-ClaudeCode.md`。
+**进行中 · v0.12.2 默认策略只留一份 + 钩子层实测**（2026-12-02）：编辑器的默认草案原先手抄在模板里，已经和 `examples/guard.policy` 漂成两套（页面里多一条 `env-guard`、`setup` 写下去却没有）；现在构建时直接注入 examples 的原文，测试逐字比对，漂移会当场红。另新增 `npm run test:hook`：不启 CLI 会话，按真实 `PreToolUse` 载荷直接喂钩子命令，6 条覆盖 `echo $TOKEN` / `printf ${VAR}` / `printenv` / `echo $PATH` / `ls ~/.ssh` / `touch ~/.ssh`，核对退出码、命中规则与审计落链。同版之前 v0.12.0/0.12.1 的能力仍在：`echo $TOKEN` / `${VAR}` 按变量名命中 env 规则（值不读），`ls ~/.ssh` 报 `secret-read`、`touch ~/.ssh/x` 报 `secret-write`。策略写法见 `docs/策略文件说明.md` §4.2；钩子层结论见 `docs/真机实测-ClaudeCode.md` 末节。
 
 ## 3. 依赖与运行环境
 
@@ -75,8 +75,9 @@ npm run setup -- --force   # 想重置默认策略
 ## 4. 运行方式
 
 ```bash
-npm test                 # 121 项：内核 / 解析器 / 审计链（含锚点与并发）/ 审批队列 / 适配器 / 编辑器 / 本地服务 / 预设 / 打包 / CLI 端到端
+npm test                 # 122 项：内核 / 解析器 / 审计链（含锚点与并发）/ 审批队列 / 适配器 / 编辑器 / 本地服务 / 预设 / 打包 / CLI 端到端
 npm run test:real        # 真机：真实 Claude Code CLI + 本地 mock 模型，跑 allow/deny/wrap-deny/ask/read-deny 五场景（无 CLI 时自动跳过）
+npm run test:hook        # 钩子层：直接按 PreToolUse 协议喂 6 条载荷，核对退出码/命中规则/审计（覆盖 env 展开与读/写方向）
 npm run doctor           # 体检：策略能否解析、钩子挂没挂、关键防护是否真生效、审计链完不完整（只读）
 npm run demo             # 观察 → 回放 → 审计链复算 → 同义命令一致，全程不写主目录
 npm run editor           # 起本地编辑器服务（读写真实 ~/.guard/guard.policy）
@@ -210,6 +211,7 @@ npm run build:editor     # ② 重新生成 dist/guard-editor.html（已入库�
 ## 7. 日期
 
 创建 2026-12-01，最后更新 2026-12-02。
+
 
 
 

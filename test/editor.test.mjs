@@ -52,6 +52,13 @@ function readTemplate() {
   return fs.readFileSync(templatePath, 'utf8');
 }
 
+// 默认策略不再手抄在模板里，模板只留注入点；真源是 examples/guard.policy。
+function defaultPolicyText() {
+  const policyPath = path.join(root, 'examples', 'guard.policy');
+  assert.ok(fs.existsSync(policyPath), `缺少默认策略：${policyPath}`);
+  return fs.readFileSync(policyPath, 'utf8');
+}
+
 function sampleRegion(text) {
   const start = text.indexOf('const SAMPLES = [');
   assert.ok(start >= 0, '模板缺少 SAMPLES 内置样例数组');
@@ -190,15 +197,23 @@ if (kernelReady) {
     }
   });
 
+  test('dist 注入的默认策略与 examples/guard.policy 完全一致（不许各写一份）', () => {
+    const html = fs.readFileSync(distPath, 'utf8');
+    const match = html.match(/globalThis\.__GUARD_DEFAULT_POLICY__ = (".*?");\n/s);
+    assert.ok(match, 'dist 里没找到注入的默认策略');
+    const injected = JSON.parse(match[1]);
+    assert.equal(injected, defaultPolicyText(), '页面草案与 setup 写下去的草案必须逐字一致');
+  });
+
   test('三态真裁决：deny / ask / allow 各至少一条，ruleId 与 reason 有效', async () => {
     const { parsePolicy } = await import(pathToFileURL(path.join(root, 'src/policy/parse.js')).href);
     const { eventFromToolCall } = await import(pathToFileURL(path.join(root, 'src/kernel/event.js')).href);
     const { decide } = await import(pathToFileURL(path.join(root, 'src/kernel/decide.js')).href);
 
     const template = readTemplate();
-    const policyMatch = template.match(/const DEFAULT_POLICY = `([\s\S]*?)`;/);
-    assert.ok(policyMatch, '模板缺少 DEFAULT_POLICY');
-    const policyText = policyMatch[1].replace(/\\\$\{/g, '${');
+    assert.ok(template.includes('globalThis.__GUARD_DEFAULT_POLICY__'), '模板应从注入点取默认策略，而不是手抄一份');
+    assert.ok(template.includes('const DEFAULT_POLICY = globalThis.__GUARD_DEFAULT_POLICY__'), '模板缺少 DEFAULT_POLICY 注入');
+    const policyText = defaultPolicyText();
     const parsed = parsePolicy(policyText);
     assert.ok(parsed.ok, `默认策略解析失败：${JSON.stringify(parsed.errors)}`);
     const policy = parsed.policy;
@@ -260,7 +275,7 @@ if (kernelReady) {
     const { decide } = await import(pathToFileURL(path.join(root, 'src/kernel/decide.js')).href);
     const Matrix = await import(pathToFileURL(path.join(root, 'web', 'matrix.js')).href);
 
-    const policyText = readTemplate().match(/const DEFAULT_POLICY = `([\s\S]*?)`;/)[1].replace(/\\\$\{/g, '${');
+    const policyText = defaultPolicyText();
     const parsed = parsePolicy(policyText);
     assert.ok(parsed.ok, `默认策略解析失败：${JSON.stringify(parsed.errors)}`);
 
@@ -281,7 +296,7 @@ if (kernelReady) {
     const { decide } = await import(pathToFileURL(path.join(root, 'src/kernel/decide.js')).href);
     const Matrix = await import(pathToFileURL(path.join(root, 'web', 'matrix.js')).href);
 
-    const policyText = readTemplate().match(/const DEFAULT_POLICY = `([\s\S]*?)`;/)[1].replace(/\\\$\{/g, '${');
+    const policyText = defaultPolicyText();
     const ctx = { project: 'C:/Users/ASUS/Desktop/git sample/Agent护栏/agent-guard', home: 'C:/Users/ASUS' };
     const kernel = { decide, matchPath };
 
@@ -360,7 +375,7 @@ if (kernelReady) {
     );
 
     // 重叠 + deny 一票否决：给桌面设禁止，项目文件也跟着禁止——这不是 bug，是事实，界面必须让它显形。
-    const policyText = readTemplate().match(/const DEFAULT_POLICY = `([\s\S]*?)`;/)[1].replace(/\\\$\{/g, '${');
+    const policyText = defaultPolicyText();
     const merged = Matrix.mergeRules(policyText, Matrix.blocksFor([{ id: 'desktop', effect: 'write', from: 'ask', to: 'deny' }]));
     const parsed = parsePolicy(merged.text);
     assert.ok(parsed.ok, JSON.stringify(parsed.errors));
@@ -375,7 +390,7 @@ if (kernelReady) {
     const { decide } = await import(pathToFileURL(path.join(root, 'src/kernel/decide.js')).href);
 
     const template = readTemplate();
-    const policyText = template.match(/const DEFAULT_POLICY = `([\s\S]*?)`;/)[1].replace(/\\\$\{/g, '${');
+    const policyText = defaultPolicyText();
     const parsed = parsePolicy(policyText);
     assert.ok(parsed.ok, `默认策略解析失败：${JSON.stringify(parsed.errors)}`);
 
@@ -417,3 +432,4 @@ test('编辑器提供「下载策略文件」入口，且产物仍零外部请�
     assert.ok(!dist.includes(marker), `dist 不应出现外部引用：${marker}`);
   }
 });
+

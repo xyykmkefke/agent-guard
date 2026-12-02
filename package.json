@@ -1,6 +1,6 @@
 {
   "name": "agent-guard",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "private": false,
   "description": "Agent 执行前的边界层：统一策略文件 + 三态裁决 + 审批队列 + 审计链",
   "type": "module",
@@ -32,6 +32,7 @@
     "uninstall": "node tools/setup.mjs --uninstall",
     "guard": "node src/cli.js",
     "test:real": "node tools/real-harness-check.mjs",
+    "test:hook": "node tools/hook-check.mjs",
     "doctor": "node src/cli.js doctor"
   },
   "keywords": [

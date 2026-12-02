@@ -6,6 +6,12 @@
 
 ## 阶段
 
+- **v0.12.2 默认策略只留一份 + 钩子层实测（2026-12-02）**
+  - 编辑器默认草案原先手抄在 `web/editor.template.html` 里，已与 `examples/guard.policy` 漂成两套：页面里有 `env-guard`，`setup` 写下去却没有。改成构建时把 examples 原文 JSON 注入 `globalThis.__GUARD_DEFAULT_POLICY__`，模板只留注入点；新增测试逐字比对注入值与 examples 文件，再漂就红。
+  - 静态页复验：`file://` 打开 dist，9 条规则、无 `env-guard`、控制台零报错；截图确认「SSH 凭据」读列现在是禁止（v0.12.1 的路径扩展在界面上可见）。
+  - 新增 `tools/hook-check.mjs`（`npm run test:hook`）：按真实 `PreToolUse` 载荷直接喂钩子命令，6 条——`echo $GITHUB_TOKEN`、`printf "%s" ${AWS_SECRET_ACCESS_KEY}`、`printenv GITHUB_TOKEN` 均 exit 2 / `env-secrets`；`echo $PATH` exit 0 且不命中 env；`ls ~/.ssh` 归 `secret-read`、`touch ~/.ssh/known_hosts` 归 `secret-write`。不看会话、不依赖 CLI。
+  - 真实 CLI 里「换一份策略跑 env 场景」没做成：实测 2.1.334 下 `--settings` 追加的钩子、以及临时项目目录的 `.claude/settings.json` 钩子都不会被调用（未受信任），只有用户自己的 `settings.json` 生效。不改用户配置就做不到，于是退到钩子层；这条限制写进文档，不假装有六级真机证据。
+  - 测试 122 全过（编辑器新增注入一致性断言，其余用例改为从 examples 取策略）。
 - **v0.12.1 凭据目录整段堵上（2026-12-02）**
   - `secret-read` 从只写 `~/.ssh/id_*` / `~/.aws/credentials` 扩到整个 `~/.ssh/**`、`~/.aws/**`：`ls ~/.ssh` 这种"不打内容但暴露目录结构"的读也会被拒。
   - 同时靠 v0.12.0 的读/写方向归属，`ls ~/.ssh` 现在报 `secret-read`、`touch ~/.ssh/x` 报 `secret-write`——以前两条路径规则同分，`ls` 会被报成 `secret-write`，让人误以为"只读也被当成写"。
@@ -133,3 +139,4 @@
 - 2026-12-01：立项时「先支持哪两个 harness」定为 Claude Code + Codex；G0b 核查发现 Codex 本机无执行前 hook，按立项方案 §4 止损条款降级为「审计器」，不改做沙箱。
 - 2026-12-01：用户选择「跳过真 harness 验证」，改做三条增强（锚点 / 包装器 / 并发锁）与误拦率人工标注口径；打包为 v0.2。
 - 2026-12-01：为满足「任务跑之前用可视化界面配『这些文件可读、这些可改』」，编辑器新增目录权限矩阵（v0.3）；真机 harness 验证仍等用户有空再排。
+

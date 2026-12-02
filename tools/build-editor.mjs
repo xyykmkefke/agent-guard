@@ -196,15 +196,28 @@ function main() {
     '})();',
   ].join('\n');
 
-  // 4. 注入模板唯一占位符。
+  // 4. 注入模板唯一占位符。默认策略不手抄在模板里，直接从 examples/guard.policy 注入，
+  // 避免「页面里的草案」和「setup 写下去的草案」各说各话。
   const template = fs.readFileSync(templatePath, 'utf8');
   const placeholderCount = template.split(PLACEHOLDER).length - 1;
   if (placeholderCount !== 1) {
     fail([`模板占位符 ${PLACEHOLDER} 出现 ${placeholderCount} 次，要求恰好 1 次：${templatePath}`]);
   }
 
+  const policyPath = path.join(root, 'examples', 'guard.policy');
+  if (!fs.existsSync(policyPath)) fail([`默认策略不存在：${policyPath}`]);
+  const defaultPolicy = fs.readFileSync(policyPath, 'utf8');
+  const policyJson = JSON.stringify(defaultPolicy).replace(/</g, '\\u003c');
+
   // 用函数替换避免 replacement 字符串把内核源码里的 $` / $' / $$ 当成特殊模式展开。
-  const dist = template.replace(PLACEHOLDER, () => `<script>\n${kernelBlock}\n\n${matrixBlock}\n\n${presetBlock}\n</script>`);
+  const dist = template.replace(PLACEHOLDER, () => `<script>
+globalThis.__GUARD_DEFAULT_POLICY__ = ${policyJson};
+${kernelBlock}
+
+${matrixBlock}
+
+${presetBlock}
+</script>`);
 
   // 5. 产物自检：不允许任何外部引用。
   const forbiddenHits = [];
@@ -225,3 +238,4 @@ function main() {
 }
 
 main();
+

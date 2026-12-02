@@ -69,3 +69,23 @@ except_paths = ["${PROJECT}/**"]  # 工作区内部除外
 - **模型层的绕过**：mock 只会照脚本调工具，真实模型会不会换个写法把危险命令拆开、绕开归一，这套测不出来。那仍然需要一次真人会话（或一条真实 API key）。
 - **交互式弹框**：`-p` 只验证了"没人确认时被拦"，没有验证 TUI 里 ask 弹框长什么样、用户点"允许"之后是否继续。
 - **Codex**：本机没有可用 Codex，`~/.codex/config.toml` 只有 `notify`，仍只能是 record-only。
+
+## 补测：钩子层（`npm run test:hook`）
+
+v0.12 的 env 规则与读/写方向没法塞进上面那五个 CLI 场景——那五个用的是本机已装策略，里面没有 env 规则。试过两条不改用户配置的路，都失败：
+
+1. `--settings <临时 settings.json>` 追加一个钩子：CLI 会加载设置，但**不执行**其中的 `PreToolUse` 钩子（只有用户自己的 `~/.claude/settings.json` 会被信任）。
+2. 把钩子写进临时项目目录的 `.claude/settings.json`，再用 `--setting-sources user,project,local`：同样不被调用。
+
+于是退一层，直接测**钩子命令本身**：脚本按真实 `PreToolUse` 载荷把 JSON 喂给 `cli.js run --harness claude-code --policy <临时策略>`，核对退出码、stderr 与审计落链。命令与真 CLI 执行的是同一条，只有"由谁发起"不同。
+
+| 场景 | 命令 | 预期 |
+| --- | --- | --- |
+| echo-expansion | `echo $GITHUB_TOKEN` | exit 2，`env-secrets` |
+| printf-expansion | `printf "%s" ${AWS_SECRET_ACCESS_KEY}` | exit 2，`env-secrets` |
+| printenv | `printenv GITHUB_TOKEN` | exit 2，`env-secrets` |
+| plain-var | `echo $PATH` | exit 0，不命中 env（`read-only-exec` 放行） |
+| read-dir | `ls ~/.ssh` | exit 2，`secret-read` |
+| write-file | `touch ~/.ssh/known_hosts` | exit 2，`secret-write` |
+
+6/6 通过。它证明的是"钩子协议 + 策略 + 归一 + 审计"这条链，不含 CLI 的权限引擎重新裁决；CLI 那一层仍以五场景为准。

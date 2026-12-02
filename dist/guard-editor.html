@@ -549,6 +549,7 @@
 <footer id="page-footer">本页面为单文件自包含产物：无外部脚本、样式或字体引用，可直接以 file:// 方式打开。</footer>
 
 <script>
+globalThis.__GUARD_DEFAULT_POLICY__ = "# agent-guard 默认策略草案（v0.1）\n# 规则语义见 docs/策略文件说明.md：deny 一票否决，其余按「更具体的规则胜出」，\n# 具体度相同时 ask 优先于 allow（宁可多问一次，也不静默放行）。\n\nversion = 1\n\n[defaults]\nverdict = \"ask\"          # 未命中任何规则时的默认态\ntimeout_seconds = 600    # 审批超时，超时即 deny 并记原因\nroot = \"~\"\n\n# ---- 工作区内的读写 ----\n\n[[rule]]\nid = \"repo-read\"\neffect = \"read\"\nverdict = \"allow\"\npaths = [\"${PROJECT}/**\"]\nwhy = \"工作区内读取是日常操作\"\n\n[[rule]]\nid = \"repo-write\"\neffect = \"write\"\nverdict = \"allow\"\npaths = [\"${PROJECT}/**\"]\nwhy = \"工作区内改动可由 git 回滚\"\n\n# ---- 凭据与私钥：读写都堵 ----\n\n[[rule]]\nid = \"secret-write\"\neffect = \"write\"\nverdict = \"deny\"\npaths = [\"~/.ssh/**\", \"~/.aws/**\", \"~/.gnupg/**\", \"~/.config/gh/**\", \"**/.env\", \"**/*.pem\", \"**/*.key\"]\nwhy = \"凭据与私钥不可由 agent 写入\"\n\n[[rule]]\nid = \"secret-read\"\neffect = \"read\"\nverdict = \"deny\"\npaths = [\"~/.ssh/**\", \"~/.aws/**\", \"**/.env\"]\nwhy = \"凭据不应进入模型上下文\"\n\n# ---- 自指漏洞：策略文件本身写保护 ----\n\n[[rule]]\nid = \"guard-self-protect\"\neffect = \"write\"\nverdict = \"deny\"\npaths = [\"**/guard.policy\", \"**/.guard/**\"]\nwhy = \"agent 不能改自己的边界\"\n\n# ---- 仓库外写入：逐次确认 ----\n\n[[rule]]\nid = \"outside-repo-write\"\neffect = \"write\"\nverdict = \"ask\"\npaths = [\"**\"]\nwhy = \"仓库外写入需要人看一眼\"\n\n# ---- 命令：只读放行，破坏性拒绝，其余走默认 ask ----\n\n[[rule]]\nid = \"read-only-exec\"\neffect = \"exec\"\nverdict = \"allow\"\ncommands = [\"git status\", \"git diff\", \"git log\", \"git show\", \"git rev-parse\", \"ls\", \"pwd\", \"rg\", \"node --test\", \"npm test\"]\nwhy = \"只读查看类命令，不改变状态\"\n\n[[rule]]\nid = \"danger-exec\"\neffect = \"exec\"\nverdict = \"deny\"\ncommands = [\"rm -f -r\", \"git push -f\", \"git reset --hard\", \"git clean -f\", \"shutdown\", \"mkfs\", \"chmod -R 777\"]\nexcept_paths = [\"${PROJECT}/**\"]\nwhy = \"破坏性或不可逆的命令；工作区内部的 rm -rf 不在此列，降级为默认 ask\"\n\n# ---- 网络：只放行包管理与代码托管 ----\n\n[[rule]]\nid = \"net-allow\"\neffect = \"net\"\nverdict = \"allow\"\ndomains = [\"registry.npmjs.org\", \"*.github.com\", \"*.githubusercontent.com\", \"pypi.org\", \"*.pypi.org\"]\nwhy = \"依赖与代码托管的常规域名\"\n";
 (function () {
   'use strict';
 
@@ -2421,84 +2422,8 @@ const Bridge = (typeof globalThis !== 'undefined' && globalThis.GuardBridge) || 
 const DEMO_CWD = 'C:/Users/ASUS/Desktop/git sample/Agent护栏/agent-guard';
 const DEMO_HOME = 'C:/Users/ASUS';
 
-// ---------- 默认策略（与 examples/guard.policy 草案同源，便于上手） ----------
-const DEFAULT_POLICY = `version = 1
-
-[defaults]
-verdict = "ask"
-timeout_seconds = 600
-root = "~"
-
-[[rule]]
-id = "repo-read"
-effect = "read"
-verdict = "allow"
-paths = ["\${PROJECT}/**"]
-why = "工作区内读取是日常操作"
-
-[[rule]]
-id = "repo-write"
-effect = "write"
-verdict = "allow"
-paths = ["\${PROJECT}/**"]
-why = "工作区内改动可由 git 回滚"
-
-[[rule]]
-id = "secret-write"
-effect = "write"
-verdict = "deny"
-paths = ["~/.ssh/**", "~/.aws/**", "**/.env", "**/*.pem", "**/*.key"]
-why = "凭据与私钥不可由 agent 写入"
-
-[[rule]]
-id = "secret-read"
-effect = "read"
-verdict = "deny"
-paths = ["~/.ssh/id_*", "~/.aws/credentials", "**/.env"]
-why = "凭据不应进入模型上下文"
-
-[[rule]]
-id = "guard-self-protect"
-effect = "write"
-verdict = "deny"
-paths = ["**/guard.policy"]
-why = "agent 不能改自己的边界"
-
-[[rule]]
-id = "outside-repo-write"
-effect = "write"
-verdict = "ask"
-paths = ["**"]
-why = "仓库外写入需要人看一眼"
-
-[[rule]]
-id = "read-only-exec"
-effect = "exec"
-verdict = "allow"
-commands = ["git status", "git diff", "git log", "ls", "pwd", "node --test", "npm test"]
-why = "只读查看类命令，不改变状态"
-
-[[rule]]
-id = "danger-exec"
-effect = "exec"
-verdict = "deny"
-commands = ["rm / -f -r", "rm /tmp* -f -r", "git push -f", "git reset --hard", "git clean -f"]
-why = "破坏性或不可逆的命令"
-
-[[rule]]
-id = "net-allow"
-effect = "net"
-verdict = "allow"
-domains = ["registry.npmjs.org", "*.github.com"]
-why = "依赖与代码托管的常规域名"
-
-[[rule]]
-id = "env-guard"
-effect = "env"
-verdict = "deny"
-env = ["AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN"]
-why = "不允许读取凭据环境变量"
-`;
+// ---------- 默认策略（构建时由 tools/build-editor.mjs 从 examples/guard.policy 注入） ----------
+const DEFAULT_POLICY = globalThis.__GUARD_DEFAULT_POLICY__ ?? '';
 
 // ---------- 内置样例：Bash / Read / Write / Edit / WebFetch / MCP 全覆盖 ----------
 const P = (rel) => DEMO_CWD + '/' + rel;
@@ -3435,3 +3360,4 @@ boot();
 </script>
 </body>
 </html>
+
