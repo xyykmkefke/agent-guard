@@ -14,6 +14,7 @@ import { normalizeCommand } from './kernel/argv.js';
 import { AuditLog, defaultLogPath, defaultAnchorPath, anchorHead, readAnchors, verifyAgainstAnchor, verifyChain } from './audit/log.js';
 import { ReviewQueue, defaultQueuePath, summarize } from './review/queue.js';
 import { runDoctor, formatDoctor } from './doctor.js';
+import { isDirectRun } from './util/is-main.js';
 
 const HOME = os.homedir();
 
@@ -720,7 +721,7 @@ export async function main(argv) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+if (isDirectRun(import.meta.url)) {
   main(process.argv.slice(2)).then((code) => { process.exitCode = code; }).catch((err) => {
     console.error(err?.stack ?? String(err));
     process.exitCode = 4;

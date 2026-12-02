@@ -15,6 +15,7 @@ import process from 'node:process';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runDoctor } from '../src/doctor.js';
+import { isDirectRun } from '../src/util/is-main.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI_PATH = path.join(ROOT, 'src', 'cli.js');
@@ -367,7 +368,6 @@ function main(argv) {
   return doInstall(argv, paths);
 }
 
-const invokedDirectly = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (invokedDirectly) {
+if (isDirectRun(import.meta.url)) {
   process.exitCode = main(process.argv.slice(2));
 }

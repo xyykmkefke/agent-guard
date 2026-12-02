@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -44,6 +45,17 @@ test('统一入口能跑：--help 退出 0，未知子命令透传给 guard CLI 
     assert.equal(v.status, 0, v.stderr);
     assert.equal(v.stdout.trim(), pkg.version, `${flag} 应打印 package.json 的版本`);
   }
+});
+
+test('bin 是符号链接时也要真的跑起来（npm 全局安装在 POSIX 上就是软链）', (t) => {
+  if (process.platform === 'win32') return t.skip('Windows 装出的是 .cmd shim，不复现软链场景');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-binlink-'));
+  const link = path.join(dir, 'guard');
+  fs.symlinkSync(path.join(root, 'src', 'cli.js'), link);
+  const result = spawnSync(process.execPath, [link, '--version'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  // 以前这里 stdout 是空的、退出码还是 0：argm[1] 是链接路径，比不过 import.meta.url 的真实路径，main 根本没跑。
+  assert.equal(result.stdout.trim(), pkg.version, '软链入口不能静默什么都不做');
 });
 
 test('装成包之后提示语换成 agent-guard，而不是仓库里才有的 npm run', async () => {

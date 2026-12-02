@@ -15,6 +15,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parsePolicy } from '../src/policy/parse.js';
 import { runDoctor } from '../src/doctor.js';
+import { isDirectRun } from '../src/util/is-main.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const DEFAULT_HTML = path.join(ROOT, 'dist', 'guard-editor.html');
@@ -299,7 +300,7 @@ async function main(argv) {
   return new Promise(() => {}); // 一直跑，直到 Ctrl+C
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isDirectRun(import.meta.url)) {
   main(process.argv).then((code) => {
     if (typeof code === 'number') process.exit(code);
   }).catch((error) => {
