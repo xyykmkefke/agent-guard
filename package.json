@@ -48,6 +48,8 @@
     "url": "git+https://github.com/xyykmkefke/agent-guard.git"
   },
   "homepage": "https://github.com/xyykmkefke/agent-guard#readme",
+  "author": "agent-guard contributors",
   "license": "MIT"
 }
+
 
