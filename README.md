@@ -59,7 +59,7 @@ npm run setup -- --force   # 想重置默认策略
 
 ## 2. 状态
 
-**进行中 · v0.4.0 直接读写策略**（2026-12-02）：`npm run editor` 起一个只监听回环的本地服务，页面读的就是真实 `~/.guard/guard.policy`，保存时先解析、再备份、原子替换，写坏了会被拒绝而不是写进去；矩阵之外补了「命令 / 网络 / 环境变量」预设（`rm -rf`、强推、关机格式化、域名白名单、凭据变量名）。同版新增 `agent-guard` 统一入口与 npm 打包（`npm pack` 已验证可装可跑，尚未发布）。此前 v0.3.1 是 `npm run setup` 一键装、v0.3 是编辑器里的目录权限矩阵。阶段、阻塞项与下一步见 `STATUS.md`；G0 钩子能力核查见 `docs/G0-钩子能力.md`；裁决内核与命令归一见 `docs/G1-裁决内核.md`；策略写法见 `docs/策略文件说明.md`。
+**进行中 · v0.4.1 真机实测**（2026-12-02）：在 v0.4.0（`npm run editor` 直接读写真实 `~/.guard/guard.policy`；命令 / 网络 / 环境变量预设；`agent-guard` 统一入口与 npm 打包）之上，补了一套**不等于"等有账号"的实测**：用真实 Claude Code CLI（2.1.334）+ 本地模拟的 Anthropic 接口跑完整会话，验证钩子协议、权限引擎、工具执行三层。结论：deny 拦在执行之前（带未提交改动的 `git reset --hard` 被拦，改动仍在）；ask 在无交互环境按"没人确认"拦截，不会静默放行；`--dangerously-skip-permissions` 绕不过钩子。复现：`npm run test:real`，细节与实测发现的缺口见 `docs/真机实测-ClaudeCode.md`。阶段、阻塞项与下一步见 `STATUS.md`；G0 钩子能力核查见 `docs/G0-钩子能力.md`；裁决内核与命令归一见 `docs/G1-裁决内核.md`；策略写法见 `docs/策略文件说明.md`。
 
 ## 3. 依赖与运行环境
 
@@ -71,6 +71,7 @@ npm run setup -- --force   # 想重置默认策略
 
 ```bash
 npm test                 # 102 项：内核 / 解析器 / 审计链（含锚点与并发）/ 审批队列 / 适配器 / 编辑器 / 本地服务 / 预设 / 打包 / CLI 端到端
+npm run test:real        # 真机：真实 Claude Code CLI + 本地 mock 模型，跑 allow/deny/ask/read-deny 四场景（无 CLI 时自动跳过）
 npm run demo             # 观察 → 回放 → 审计链复算 → 同义命令一致，全程不写主目录
 npm run editor           # 起本地编辑器服务（读写真实 ~/.guard/guard.policy）
 npm run build:editor     # 把内核内联进 dist/guard-editor.html（单文件）
@@ -170,10 +171,13 @@ npm run build:editor     # ② 重新生成 dist/guard-editor.html（已入库�
 - **MCP 工具只记录不裁决**：`kind = other` 走默认态；要按 server 粒度管，需要额外规则面（v0.2）。
 - **并发锁是进程级的**：同一台机器多进程追加安全（已测 8 进程 × 5 条不丢），跨机器共享一个日志文件仍不安全。
 - **误拦率要人工标注才算数**：`check` 默认给的是启发式疑似误拦；正式误拦率靠 `label` 填 `block` / `pass` 后算，标注本身没有自动来源。
+- **ask 在无人值守时会变成 deny**：`-p` / 批处理里没人能点确认，Claude Code 按"不可确认"拦截——方向安全，但不是"放过"。有交互窗口时才弹框。
+- **Windows 路径的递归强删没进 `danger-exec`**：`rm -rf C:/Users/…` 归一成 `rm -f -r C:/…`，只写了 `/tmp*` 的规则不匹配，落到仓库外的 ask。见 `docs/真机实测-ClaudeCode.md` §缺口。
+- **真机实测的模型层是 mock**：协议 / 权限 / 执行是真的，但"真实模型会不会换个写法绕开归一"测不到，仍需一次真人会话。
 
 ## 7. 日期
 
-创建 2026-12-01，最后更新 2026-12-01。
+创建 2026-12-01，最后更新 2026-12-02。
 
 
 

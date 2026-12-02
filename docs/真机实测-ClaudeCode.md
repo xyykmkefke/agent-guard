@@ -1,0 +1,67 @@
+# 真机实测：钩子在 Claude Code 里到底怎么走
+
+2026-12-02（本机） ｜ Claude Code CLI **2.1.334**（Windows x64 原生二进制）
+
+## 为什么不是「等你有空跑一次会话」
+
+真机验证的难点一直是「没有 Claude 账号就没法跑会话」。但一条会话里真正需要被验证的只有三层：**钩子协议**（CLI 怎么调我们、怎么读我们的输出）、**权限引擎**（allow/ask/deny 落到什么结果）、**工具执行**（拦住的调用到底有没有跑）。
+
+这三层全在 CLI 自己身上，和模型是谁无关。于是可以用真实 CLI + 一个本地模拟的 Anthropic Messages 接口：CLI 收到"模型"的 tool_use 后，照常触发 `PreToolUse` 钩子、照常走权限判断、照常（或拒绝）执行工具。只有"下一步调什么工具"是写死的脚本。
+
+一句话：**协议、权限、执行是真的，模型决策是假的。**
+
+## 怎么跑
+
+```bash
+# 1. 取真实 CLI（约 400 MB，一次性）
+npm i @anthropic-ai/claude-code --prefix "%TEMP%\cc-probe"
+
+# 2. 跑四个场景
+set GUARD_CLAUDE_BIN=%TEMP%\cc-probe\node_modules\@anthropic-ai\claude-code\bin\claude.exe
+node tools/real-harness-check.mjs      # 或 npm run test:real
+```
+
+没装 CLI、没装钩子、或 `settings.json` 里的钩子不是本项目的，脚本会直接跳过并打印准备方式，不会假装成功。
+
+## 结果（可复现）
+
+| 场景 | 发给模型的工具调用 | 策略裁决 | CLI 拦截 | 模型实际看到的 |
+| --- | --- | --- | --- | --- |
+| allow | `git status` | allow（`read-only-exec`） | 否 | `Exit code 128 fatal: not a git repository` —— 命令真的在临时目录里执行了 |
+| deny | `git reset --hard`（目录里有未提交改动） | deny（`danger-exec`） | 是 | `PreToolUse:Bash hook error: … 命中 git reset --hard（破坏性或不可逆的命令）` |
+| ask | `touch MARKER_ASK` | ask（默认态） | 是 | `未命中任何规则，走默认态 ask` |
+| read-deny | `Read ~/.ssh/id_rsa` | deny（`secret-read`） | 是 | `PreToolUse:Read hook error: … 命中 ~/.ssh/id_*（凭据不应进入模型上下文）` |
+
+`deny` 场景里那道未提交改动在会话结束后**仍然在**——这条命令平时会把工作区改动全部抹掉，钩子确实拦在了执行之前。`ask` 场景的 marker 文件没有出现。
+
+审计链同步记录了四条：`harness: "claude-code"`、`session` 是 CLI 生成的真实 session id、`tool` 是 `Bash`/`Read`、裁决与规则 id 与上表一致。
+
+## 从实测里确认的三件事
+
+1. **deny 走退出码 2 + stderr 是对的**。CLI 的 debug 日志是 `PreToolUse:Bash … finished with status 2`，并且把 stderr 原文包成 `hook error` 喂给模型，模型知道"为什么被拦"，而不是只看到一句"工具失败"。
+2. **ask 走 stdout JSON 是对的**。日志显示 CLI 解析了 `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask",…}}`。在 `-p`（无交互）下它不会静默放行，而是按"没人能确认"处理并拦下——安全方向是对的，但要知道：**无人值守时 ask 等于 deny**。
+3. **`--dangerously-skip-permissions` 绕不过钩子**。这个开关只关掉常规权限确认，`PreToolUse` 的 deny/ask 照样生效——实测在带 bypass 的会话里 `git reset --hard` 仍被拦、ask 仍被拦。担心"用户开了 bypass 护栏就白装"的疑虑可以打消。
+
+## 实测发现的缺口（未改内核，先记账）
+
+`rm -rf C:/Users/ASUS/AppData/Local/Temp/x` 归一后是 `rm -f -r C:/Users/…`，而 `danger-exec` 只写了 `rm /tmp* -f -r`（Unix 口味），于是这条落到 `**` 的 `outside-repo-write` → **ask**，不是规则本意的 deny。
+
+在 headless 里 ask 也会被拦，所以不算漏；但有人值守时它会变成一个"要不要删除临时目录"的确认框，与本意不符。两个可选修法：
+
+```toml
+# 方案 A：加一条覆盖任意路径的递归强删（命令规则不支持路径条件，能接受误伤就用）
+[[rule]]
+id = "danger-rm-r"
+effect = "exec"
+verdict = "deny"
+commands = ["rm -f -r *"]
+why = "递归强制删除，路径不区分平台"
+```
+
+方案 B 是让编辑器预设按平台生成路径样式（Windows 用 `C:/…`、POSIX 用 `/tmp/…`）。两条都涉及"要不要为删构建产物留口子"的产品取舍，先记进 STATUS 阻塞项，不擅自改默认策略。
+
+## 这次没覆盖的
+
+- **模型层的绕过**：mock 只会照脚本调工具，真实模型会不会换个写法把危险命令拆开、绕开归一，这套测不出来。那仍然需要一次真人会话（或一条真实 API key）。
+- **交互式弹框**：`-p` 只验证了"没人确认时被拦"，没有验证 TUI 里 ask 弹框长什么样、用户点"允许"之后是否继续。
+- **Codex**：本机没有可用 Codex，`~/.codex/config.toml` 只有 `notify`，仍只能是 record-only。
