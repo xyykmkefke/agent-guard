@@ -115,19 +115,35 @@ test('审计链被改过：报 fail 并指出第几条', () => {
   assert.match(formatDoctor(tampered), /审计链断了/);
 });
 
-test('死规则：审计里从没命中过的规则会被列出来，探针命中过的不算死', () => {
+test('死规则：放行规则未命中的只提示、不报警；该拦没拦过的才警告', () => {
   const box = sandbox();
   const parsed = parsePolicy(example).policy;
   const event = eventFromToolCall({ tool: 'Bash', input: { command: 'git status' }, cwd: box.dir, home: HOME });
   new AuditLog(box.logPath).append(event, decide(event, parsed, { home: HOME }));
   const report = run(box);
   const dead = report.sections.find((section) => section.name === '规则').items[0];
-  assert.equal(dead.level, 'warn');
+  // repo-read / net-allow 是放行规则：没命中过不削弱防护，不该让整个体检变成警告。
+  assert.equal(dead.level, 'ok');
   assert.match(dead.detail, /net-allow/);
+  assert.match(dead.detail, /不影响安全/);
   assert.match(dead.detail, /只在体检探针里命中/);
   // secret-read 在探针里真命中过（读私钥被拒），不该被劝删
   assert.ok(!/^secret-read/.test(dead.detail), '探针命中过的规则不能算死规则');
   assert.match(dead.detail, /secret-read/);
+
+  // 一条从没拦过的 deny 规则仍然要出声
+  fs.writeFileSync(box.policyPath, `${example}
+[[rule]]
+id = "never-used-deny"
+effect = "read"
+verdict = "deny"
+paths = ["/nowhere/**"]
+`, 'utf8');
+  const warnReport = run(box);
+  const warned = warnReport.sections.find((section) => section.name === '规则').items[0];
+  assert.equal(warned.level, 'warn');
+  assert.match(warned.detail, /never-used-deny/);
+  assert.equal(warnReport.exitCode, 1, '警告级退出码是 1（2 留给缺口）');
 });
 
 test('体检纯只读：跑完目录里没有新文件', () => {

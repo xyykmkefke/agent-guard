@@ -447,7 +447,7 @@
   <section class="pane matrix-pane">
     <details class="doctor-box" id="doctor-box" open>
       <summary>体检 · <span id="doctor-summary" data-tone="">还没跑过</span><span class="doctor-sub">装完先看这一格：钩子挂没挂、关键防护是否真生效、审计链完不完整</span></summary>
-      <p class="matrix-lede" style="margin-top:8px">它不读规则文本猜结论，而是拿七个探针真问一次内核：读私钥、改自己的策略、工作区外强删、套了壳的强删、工作区内清理、未知域名、<span style="font-family:var(--mono)">printenv</span> 读凭据。只读，不会改你的策略文件。</p>
+      <p class="matrix-lede" style="margin-top:8px">它不读规则文本猜结论，而是拿八个探针真问一次内核：读私钥、写凭据目录、改自己的策略、工作区外强删、套了壳的强删、工作区内清理、未知域名、<span style="font-family:var(--mono)">printenv</span> 读凭据。只读，不会改你的策略文件。</p>
       <div class="matrix-actions">
         <button id="btn-doctor" class="primary">跑一次体检</button>
         <span id="doctor-status"></span>
@@ -1499,4 +1499,5 @@ boot();
 </script>
 </body>
 </html>
+
 

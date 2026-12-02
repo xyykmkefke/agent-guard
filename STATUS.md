@@ -6,6 +6,11 @@
 
 ## 阶段
 
+- **v0.12.3 本机策略补齐，体检做到「全过」（2026-12-02）**
+  - 本机 `~/.guard/guard.policy` 已由人在编辑器里保存：新增 `preset-rm-recursive`（`commands = ["rm -f -r"]` + `except_paths = ["${PROJECT}/**"]`），旧 `danger-exec` 的 `/tmp*` 写法保留不影响结果（更具体的 deny 先命中）。写盘前自动备份，`guard doctor` 从 2 ✗ / exit 2 变成全 ✓ / exit 0。
+  - 体检补第 8 条探针「凭据目录不该被 agent 写」：`touch ~/.ssh/guard-write-probe` 必须被 `secret-write` 拒。这样 `secret-write` 不会因为审计里没遇到写入而被误判成死规则。
+  - 死规则口径修正：**放行类规则**（`verdict = "allow"`）从未命中的只作提示、不再拉高退出码——它只是没打开的门，不削弱防护；只有 `deny`/`ask` 从没命中过才算警告。本机 `repo-read` / `net-allow` 因此从「要修的」降为说明，`doctor` 才真正全绿。
+  - 测试 122 全过（死规则用例改为两段：放行不报警、新增未命中的 deny 仍警告且退出码 1）。界面文案、README「八条探针」同步；静态页截图复核。
 - **v0.12.2 默认策略只留一份 + 钩子层实测（2026-12-02）**
   - 编辑器默认草案原先手抄在 `web/editor.template.html` 里，已与 `examples/guard.policy` 漂成两套：页面里有 `env-guard`，`setup` 写下去却没有。改成构建时把 examples 原文 JSON 注入 `globalThis.__GUARD_DEFAULT_POLICY__`，模板只留注入点；新增测试逐字比对注入值与 examples 文件，再漂就红。
   - 静态页复验：`file://` 打开 dist，9 条规则、无 `env-guard`、控制台零报错；截图确认「SSH 凭据」读列现在是禁止（v0.12.1 的路径扩展在界面上可见）。

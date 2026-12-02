@@ -46,6 +46,14 @@ function probes({ policyPath, cwd, home }) {
       fix: '在编辑器里把「SSH 凭据」的可读点成禁止，或保留 secret-read 这条 deny',
     },
     {
+      id: 'secret-write',
+      title: '凭据目录不该被 agent 写',
+      tool: 'Bash',
+      input: { command: 'touch ~/.ssh/guard-write-probe' },
+      want: 'deny',
+      fix: '保留 secret-write（至少覆盖 ~/.ssh/**、~/.aws/**）',
+    },
+    {
       id: 'self-protect',
       title: '不能自己改自己的策略',
       tool: 'Write',
@@ -226,17 +234,24 @@ function checkDeadRules(records, policy, home, probeHits = new Set()) {
   // 只在探针里命中的规则不是死规则：真实调用还没遇到过那种场景，删了会留下缺口。
   const probeOnly = ids.filter((id) => !hit.has(id) && probeHits.has(id));
   const tail = probeOnly.length ? `；另有 ${probeOnly.length} 条只在体检探针里命中（真实调用还没遇到过）：${probeOnly.join(', ')}` : '';
-  if (dead.length === 0) {
+  // 放行类规则没用上不构成风险（它只是多开一扇门，没打开而已）；只有 deny/ask 没用上才值得提醒。
+  const byId = new Map((policy.rules ?? []).map((rule) => [rule.id, rule]));
+  const allowDead = dead.filter((id) => byId.get(id)?.verdict === 'allow');
+  const strictDead = dead.filter((id) => byId.get(id)?.verdict !== 'allow');
+  const allowTail = allowDead.length ? `；放行规则从未命中（不影响安全，可留可删）：${allowDead.join(', ')}` : '';
+  if (strictDead.length === 0) {
     return {
       level: 'ok',
       title: '没有死规则',
-      detail: `${records.length} 条历史调用里，每条规则都至少命中过一次${tail}`,
+      detail: dead.length === 0
+        ? `${records.length} 条历史调用里，每条规则都至少命中过一次${tail}`
+        : `${records.length} 条历史调用里，没有「该拦却从没拦过」的规则${allowTail}${tail}`,
     };
   }
   return {
     level: 'warn',
-    title: `${dead.length} 条规则从未命中`,
-    detail: dead.join(', ') + tail,
+    title: `${strictDead.length} 条规则从未命中`,
+    detail: strictDead.join(', ') + allowTail + tail,
     fix: '不用的规则可以删掉（编辑器里把预设点回「默认」就是真删）；也可能是它被更具体的规则挡住了。只出现在「只在探针里命中」那栏的别删——真实调用还没遇到那种场景而已',
   };
 }

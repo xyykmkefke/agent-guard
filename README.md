@@ -34,7 +34,7 @@ npm run editor        # 启动本地编辑器并打开浏览器（默认 http://
 **第三步 · 看（装完怎么确认真的生效）**
 
 ```bash
-npm run doctor                       # 一条命令体检：策略/钩子/七条防护探针/审计链，只读
+npm run doctor                       # 一条命令体检：策略/钩子/八条防护探针/审计链，只读
 npm run setup:status                 # 钩子装了没、策略在哪、审计已有几条
 npm run guard -- check               # 用历史调用回放：会拦多少、疑似误拦多少
 npm run guard -- run --harness claude-code < evt.json   # 拿一条真实事件看裁决与退出码
@@ -64,7 +64,7 @@ npm run setup -- --force   # 想重置默认策略
 
 ## 2. 状态
 
-**进行中 · v0.12.2 默认策略只留一份 + 钩子层实测**（2026-12-02）：编辑器的默认草案原先手抄在模板里，已经和 `examples/guard.policy` 漂成两套（页面里多一条 `env-guard`、`setup` 写下去却没有）；现在构建时直接注入 examples 的原文，测试逐字比对，漂移会当场红。另新增 `npm run test:hook`：不启 CLI 会话，按真实 `PreToolUse` 载荷直接喂钩子命令，6 条覆盖 `echo $TOKEN` / `printf ${VAR}` / `printenv` / `echo $PATH` / `ls ~/.ssh` / `touch ~/.ssh`，核对退出码、命中规则与审计落链。同版之前 v0.12.0/0.12.1 的能力仍在：`echo $TOKEN` / `${VAR}` 按变量名命中 env 规则（值不读），`ls ~/.ssh` 报 `secret-read`、`touch ~/.ssh/x` 报 `secret-write`。策略写法见 `docs/策略文件说明.md` §4.2；钩子层结论见 `docs/真机实测-ClaudeCode.md` 末节。
+**进行中 · v0.12.3 本机体检全绿**（2026-12-02）：本机策略补上跨平台强删规则后，`guard doctor` 8 条探针全 ✓、退出码 0。体检新增「凭据目录不该被 agent 写」（`touch ~/.ssh/…` 必须被 `secret-write` 拒）；死规则口径也改了——放行规则从未命中的只提示，不再拉高退出码（它只是没打开的门），只有 `deny`/`ask` 从没命中才算警告。同期 v0.12.2 把编辑器默认草案改成构建时从 `examples/guard.policy` 注入（不再手抄两份），并新增 `npm run test:hook`（6 条钩子层载荷，覆盖 `echo $TOKEN`、`${VAR}`、读/写方向）。策略写法见 `docs/策略文件说明.md` §4.2；真机与钩子层结论见 `docs/真机实测-ClaudeCode.md`。
 
 ## 3. 依赖与运行环境
 
@@ -111,7 +111,7 @@ guard doctor            # 也可以加 --json 给脚本看
 
 - **策略**：文件在不在、能不能解析（报行号）、几条规则；
 - **钩子**：`settings.json` 里有没有本项目的 PreToolUse 钩子，钩子里写的 node 与策略路径是否真实存在、是否指向你正在检查的那份；
-- **防护**：不是读规则文本猜，而是拿 7 个探针事件真问一次内核——读私钥、改自己的策略、工作区外递归强删、套了 shell 壳的强删、工作区内清理、未知域名、`printenv` 读凭据，每条都告诉你实际裁决与命中规则；
+- **防护**：不是读规则文本猜，而是拿 8 个探针事件真问一次内核——读私钥、写凭据目录、改自己的策略、工作区外递归强删、套了 shell 壳的强删、工作区内清理、未知域名、`printenv` 读凭据，每条都告诉你实际裁决与命中规则；
 - **审计 / 规则**：链完整性（断在第几条），以及哪些规则在历史调用里从未命中。
 
 退出码：`0` 全过 / `1` 有警告 / `2` 有缺口。缺口的修正建议会直接指向界面上该点哪一格，例如：
@@ -211,6 +211,7 @@ npm run build:editor     # ② 重新生成 dist/guard-editor.html（已入库�
 ## 7. 日期
 
 创建 2026-12-01，最后更新 2026-12-02。
+
 
 
 
