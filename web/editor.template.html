@@ -293,6 +293,48 @@
   .preset-name { font-size: 13px; font-weight: 600; }
   .preset-name .detail { display: block; font-size: 11.5px; font-weight: 400; color: var(--muted); }
   #preset-status { font-size: 12.5px; color: var(--muted); }
+  .custom-box { margin-top: 14px; border-top: 1px dashed var(--border); padding-top: 12px; }
+  .custom-head { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+  .custom-head span { font-weight: 400; font-size: 11.5px; color: var(--muted); }
+  .custom-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .custom-form .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+  .custom-form .seg button {
+    border: 0;
+    background: transparent;
+    padding: 5px 12px;
+    font-size: 12px;
+    cursor: pointer;
+    color: var(--muted);
+  }
+  .custom-form .seg button.active { background: var(--fg); color: #fff; }
+  .custom-form input {
+    flex: 1 1 260px;
+    min-width: 180px;
+    padding: 6px 10px;
+    font-size: 12.5px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: #fff;
+    color: var(--fg);
+  }
+  #custom-hint { font-size: 11.5px; color: var(--muted); margin-top: 6px; }
+  #custom-verdict { width: 96px; min-width: 96px; flex: 0 0 96px; }
+  #btn-custom-add { flex: 0 0 auto; }
+  #custom-status { font-size: 12.5px; color: var(--muted); margin-left: 8px; }
+  .custom-row {
+    display: grid;
+    grid-template-columns: 62px 1fr 96px 48px;
+    gap: 8px;
+    align-items: center;
+    padding: 5px 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 12.5px;
+  }
+  .custom-row:last-child { border-bottom: 0; }
+  .custom-row .kind { color: var(--muted); font-size: 11.5px; }
+  .custom-row code { font-size: 12px; }
+  .custom-row button[data-custom-del] { font-size: 11.5px; padding: 4px 6px; white-space: nowrap; }
+  .custom-empty { font-size: 12px; color: var(--muted); padding: 6px 0; }
   .matrix-preview { margin-top: 10px; }
   .matrix-preview summary { font-size: 12.5px; color: var(--muted); cursor: pointer; }
   #matrix-snippet {
@@ -365,6 +407,19 @@
           <summary id="preset-preview-summary">即将写入的规则（0 条）</summary>
           <pre id="preset-snippet"></pre>
         </details>
+
+        <div class="custom-box" id="custom-box">
+          <div class="custom-head">自己加一条 <span>· 预设没覆盖到的命令 / 域名 / 变量，填一行就行</span></div>
+          <div class="custom-form">
+            <div class="seg" id="custom-type"></div>
+            <input id="custom-value" spellcheck="false" autocomplete="off" placeholder="例如：curl" />
+            <button id="custom-verdict" class="matrix-cell" data-state="deny" title="点一下切到下一态：禁止 → 需审批 → 允许">禁止</button>
+            <button id="btn-custom-add" class="primary">加入策略</button>
+          </div>
+          <div id="custom-hint"></div>
+          <div id="custom-list"></div>
+          <span id="custom-status"></span>
+        </div>
       </details>
     </div>
   </section>
@@ -970,6 +1025,7 @@ function applyPresets() {
     renderMatrix();
     loadPresets(reparsed.policy);
     renderPresets();
+    renderCustom();
   }
   runSimulation();
   $('preset-status').textContent = `已写入：新增 ${result.added}、替换 ${result.replaced}、删除 ${result.removed}`;
@@ -980,6 +1036,7 @@ function reloadPresetsFromPolicy() {
   if (!parsed.ok) { $('preset-status').textContent = '策略有解析错误，先修左栏再重读'; return; }
   loadPresets(parsed.policy);
   renderPresets();
+  renderCustom();
 }
 
 function initPresets() {
@@ -987,6 +1044,113 @@ function initPresets() {
   if (parsed.ok) loadPresets(parsed.policy);
   else { presetStates = {}; presetApplied = {}; }
   renderPresets();
+}
+
+// ---------- 自定义规则：预设覆盖不到时，填一行加一条 ----------
+let customType = 'exec';
+let customVerdict = 'deny';
+
+function customValueOf(rule) {
+  return rule.commands?.[0] ?? rule.domains?.[0] ?? rule.env?.[0] ?? '';
+}
+
+function afterPolicyEdit(message, target) {
+  const parsed = parsePolicyText(editorEl.value);
+  renderPolicyErrors(parsed.errors ?? []);
+  if (parsed.ok) {
+    initMatrix();
+    initPresets();
+    renderCustom();
+  }
+  runSimulation();
+  if (target) $(target).textContent = message;
+}
+
+function renderCustom() {
+  if (!presetsReady()) return;
+  const typeBox = $('custom-type');
+  typeBox.innerHTML = Presets.CUSTOM_TYPES.map((type) =>
+    `<button data-type="${type.id}" class="${type.id === customType ? 'active' : ''}">${type.label}</button>`).join('');
+  const type = Presets.customTypeById(customType);
+  if (type) {
+    $('custom-hint').textContent = type.hint;
+    $('custom-value').placeholder = type.placeholder;
+  }
+  const verdictButton = $('custom-verdict');
+  verdictButton.dataset.state = customVerdict;
+  verdictButton.textContent = Presets.CUSTOM_VERDICT_LABELS[customVerdict];
+
+  const parsed = parsePolicyText(editorEl.value);
+  const rules = parsed.ok ? Presets.customRules(parsed.policy) : [];
+  $('custom-list').innerHTML = rules.length
+    ? rules.map((rule) => {
+      const typeId = String(rule.id).replace(/^custom-([a-z]+)-\d+$/, '$1');
+      const kind = Presets.customTypeById(typeId)?.label ?? rule.effect;
+      return `<div class="custom-row">
+        <span class="kind">${escapeHtml(kind)}</span>
+        <code>${escapeHtml(rule.value)}</code>
+        <button class="matrix-cell" data-state="${rule.verdict}" data-custom="${escapeHtml(rule.id)}" title="点一下切到下一态：禁止 → 需审批 → 允许">${Presets.CUSTOM_VERDICT_LABELS[rule.verdict] ?? escapeHtml(rule.verdict)}</button>
+        <button data-custom-del="${escapeHtml(rule.id)}">删除</button>
+      </div>`;
+    }).join('')
+    : '<div class="custom-empty">还没有自定义规则；预设覆盖不到时在这里加一条</div>';
+}
+
+function addCustom() {
+  if (!presetsReady()) return;
+  const parsed = parsePolicyText(editorEl.value);
+  if (!parsed.ok) {
+    renderPolicyErrors(parsed.errors ?? []);
+    $('custom-status').textContent = '策略有解析错误，先修好再加';
+    return;
+  }
+  const value = Presets.normalizeCustomValue(customType, $('custom-value').value);
+  if (!value) {
+    $('custom-status').textContent = '先填要管的命令 / 域名 / 变量名';
+    $('custom-value').focus();
+    return;
+  }
+  const duplicate = Presets.findDuplicate(parsed.policy, { type: customType, value, verdict: customVerdict });
+  if (duplicate) {
+    $('custom-status').textContent = `已经有一条同样的（${duplicate}），没有重复写`;
+    return;
+  }
+  const id = Presets.nextCustomId(parsed.policy, customType);
+  const block = Presets.customBlock({ type: customType, value, verdict: customVerdict }, id);
+  if (!block) return;
+  const merged = Matrix.mergeRules(editorEl.value, [{ id, text: block }]);
+  editorEl.value = merged.text;
+  $('custom-value').value = '';
+  afterPolicyEdit(`已加入 ${id}：${Presets.CUSTOM_VERDICT_LABELS[customVerdict]} ${value}（还要保存才落盘）`, 'custom-status');
+}
+
+function cycleCustom(id) {
+  const parsed = parsePolicyText(editorEl.value);
+  if (!parsed.ok) return;
+  const rule = (parsed.policy.rules ?? []).find((item) => item.id === id);
+  if (!rule) return;
+  const typeId = String(id).replace(/^custom-([a-z]+)-\d+$/, '$1');
+  const index = Presets.CUSTOM_VERDICTS.indexOf(rule.verdict);
+  const next = Presets.CUSTOM_VERDICTS[(index + 1) % Presets.CUSTOM_VERDICTS.length];
+  const block = Presets.customBlock({ type: typeId, value: customValueOf(rule), verdict: next, why: rule.why }, id);
+  if (!block) return;
+  const merged = Matrix.mergeRules(editorEl.value, [{ id, text: block }]);
+  editorEl.value = merged.text;
+  afterPolicyEdit(`${id} 改成「${Presets.CUSTOM_VERDICT_LABELS[next]}」`, 'custom-status');
+}
+
+function removeCustom(id) {
+  const result = Presets.removeRules(editorEl.value, [id], Matrix);
+  if (!result.removed) {
+    $('custom-status').textContent = `没找到 ${id}`;
+    return;
+  }
+  editorEl.value = result.text;
+  afterPolicyEdit(`已删除 ${id}`, 'custom-status');
+}
+
+function initCustom() {
+  renderCustom();
 }
 
 // ---------- 保存 / 下载策略 ----------
@@ -1146,6 +1310,7 @@ editorEl.addEventListener('input', () => {
   if (presetsReady() && parsed.ok && Presets.changedItems(presetStates, presetApplied).length === 0) {
     loadPresets(parsed.policy);
     renderPresets();
+    renderCustom();
   }
 });
 
@@ -1166,6 +1331,28 @@ $('preset-body').addEventListener('click', (event) => {
 $('btn-preset-apply').addEventListener('click', applyPresets);
 $('btn-preset-reload').addEventListener('click', reloadPresetsFromPolicy);
 
+$('custom-type').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-type]');
+  if (!button) return;
+  customType = button.dataset.type;
+  renderCustom();
+});
+$('custom-verdict').addEventListener('click', () => {
+  const index = Presets.CUSTOM_VERDICTS.indexOf(customVerdict);
+  customVerdict = Presets.CUSTOM_VERDICTS[(index + 1) % Presets.CUSTOM_VERDICTS.length];
+  renderCustom();
+});
+$('btn-custom-add').addEventListener('click', addCustom);
+$('custom-value').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') addCustom();
+});
+$('custom-list').addEventListener('click', (event) => {
+  const remove = event.target.closest('[data-custom-del]');
+  if (remove) { removeCustom(remove.dataset.customDel); return; }
+  const cell = event.target.closest('[data-custom]');
+  if (cell) cycleCustom(cell.dataset.custom);
+});
+
 // ---------- 初始化 ----------
 function startWithPolicy(text) {
   editorEl.value = text;
@@ -1173,6 +1360,7 @@ function startWithPolicy(text) {
   renderPolicyErrors(parsed.errors ?? []);
   initMatrix();
   initPresets();
+  initCustom();
   runSimulation();
 }
 

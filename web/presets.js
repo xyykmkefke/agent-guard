@@ -252,3 +252,120 @@ export function presetPreview(states) {
     .filter(Boolean)
     .join('\n\n');
 }
+
+// ---------- 自定义规则：不想用固定预设时，自己写一条 ----------
+// 界面上只让人填「一条规则」：类型（命令 / 域名 / 变量）+ 值 + 裁决。id 由类型和序号自动生成，
+// 这样同一类可以加多条，删除时按 id 精确定位，不用在界面里演一套 TOML 解析。
+
+export const CUSTOM_TYPES = [
+  {
+    id: 'exec',
+    label: '命令',
+    effect: 'exec',
+    field: 'commands',
+    placeholder: '例如：curl / npm publish / docker run',
+    hint: '按程序名匹配，旗标不看顺序；写 `curl` 就管住所有 curl 调用，写 `npm publish` 只管这一件事',
+  },
+  {
+    id: 'net',
+    label: '域名',
+    effect: 'net',
+    field: 'domains',
+    placeholder: '例如：example.com / *.ru / **',
+    hint: '整条域名匹配，`*` 占一段，`**` 表示任意域名（含子域）；带协议和路径会被自动去掉',
+  },
+  {
+    id: 'env',
+    label: '变量',
+    effect: 'env',
+    field: 'env',
+    placeholder: '例如：AWS_SECRET_ACCESS_KEY',
+    hint: '变量名精确匹配，只覆盖 `printenv KEY` / `env` 这类显式读取，shell 展开看不到',
+  },
+];
+
+export const CUSTOM_VERDICTS = ['deny', 'ask', 'allow'];
+export const CUSTOM_VERDICT_LABELS = { deny: '禁止', ask: '需审批', allow: '允许' };
+
+export function customTypeById(id) {
+  return CUSTOM_TYPES.find((type) => type.id === id) ?? null;
+}
+
+// 把用户随手敲的东西收敛成能写进规则的形态：域名去协议/路径、转小写；命令压掉多余空白。
+export function normalizeCustomValue(typeId, raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return '';
+  if (typeId === 'net') {
+    return text
+      .replace(/^[a-z]+:\/\//i, '')
+      .replace(/[/?#].*$/, '')
+      .toLowerCase();
+  }
+  if (typeId === 'env') return text.replace(/\s+/g, '');
+  return text.replace(/\s+/g, ' ');
+}
+
+function quote(value) {
+  return `"${String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+export function nextCustomId(policy, typeId) {
+  const rules = Array.isArray(policy?.rules) ? policy.rules : [];
+  const pattern = new RegExp(`^custom-${typeId}-(\\d+)$`);
+  let max = 0;
+  for (const rule of rules) {
+    const match = pattern.exec(String(rule.id ?? ''));
+    if (match) max = Math.max(max, Number(match[1]));
+  }
+  return `custom-${typeId}-${max + 1}`;
+}
+
+export function customBlock(rule, id) {
+  const type = customTypeById(rule?.type);
+  if (!type) return null;
+  const value = normalizeCustomValue(type.id, rule.value);
+  if (!value) return null;
+  const verdict = CUSTOM_VERDICTS.includes(rule.verdict) ? rule.verdict : 'deny';
+  const why = String(rule.why ?? '').trim() || `界面自定义：${type.label} ${value}`;
+  return [
+    '[[rule]]',
+    `id = "${id}"`,
+    `effect = "${type.effect}"`,
+    `verdict = "${verdict}"`,
+    `${type.field} = [${quote(value)}]`,
+    `why = ${quote(why)}`,
+  ].join('\n');
+}
+
+// 从已解析的策略里读回自定义规则（只认 custom- 开头的 id），给界面列表用。
+export function customRules(policyOrRules) {
+  const rules = Array.isArray(policyOrRules) ? policyOrRules : (policyOrRules?.rules ?? []);
+  const out = [];
+  for (const rule of rules) {
+    if (!/^custom-/.test(String(rule.id ?? ''))) continue;
+    const field = rule.commands?.length ? 'commands' : rule.domains?.length ? 'domains' : rule.env?.length ? 'env' : null;
+    if (!field) continue;
+    out.push({
+      id: rule.id,
+      effect: rule.effect,
+      verdict: rule.verdict,
+      value: rule[field][0],
+      why: rule.why ?? '',
+    });
+  }
+  return out;
+}
+
+// 加了跟已有规则一模一样的一条时，界面应该拦住——重复写只是噪声。
+export function findDuplicate(policy, rule) {
+  const type = customTypeById(rule?.type);
+  if (!type) return null;
+  const value = normalizeCustomValue(type.id, rule.value).toLowerCase();
+  const verdict = rule.verdict;
+  for (const candidate of policy?.rules ?? []) {
+    if (candidate.effect !== type.effect || candidate.verdict !== verdict) continue;
+    const list = candidate[type.field] ?? [];
+    if (list.some((item) => String(item).toLowerCase() === value)) return candidate.id;
+  }
+  return null;
+}

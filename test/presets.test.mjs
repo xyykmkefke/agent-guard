@@ -153,3 +153,48 @@ test('构建产物注册了预设模块，界面才拿得到 GuardPresets', () =
   assert.ok(dist.includes('rm-recursive'), 'dist 应包含预设条目 id');
   assert.ok(dist.includes('printenv'), 'dist 应带上环境变量的显式读取说明');
 });
+
+test('自定义规则：三种类型都能生成合法策略，域名会被收敛，重复会被拦住', () => {
+  const start = parsePolicy(basePolicy).policy;
+
+  const cmd = Presets.customBlock({ type: 'exec', value: '  curl  ', verdict: 'deny' }, Presets.nextCustomId(start, 'exec'));
+  const net = Presets.customBlock({ type: 'net', value: 'https://Tracker.Example.com/x?a=1', verdict: 'ask' }, Presets.nextCustomId({ rules: [...start.rules, { id: cmd && 'custom-exec-1' }] }, 'net'));
+  const env = Presets.customBlock({ type: 'env', value: 'AWS_SECRET_ACCESS_KEY', verdict: 'allow' }, 'custom-env-1');
+  assert.ok(cmd.includes('commands = ["curl"]'), '命令类型要写进 commands，多余空白被压掉');
+  assert.ok(net.includes('domains = ["tracker.example.com"]'), '域名要去协议/路径并转小写');
+  assert.ok(env.includes('env = ["AWS_SECRET_ACCESS_KEY"]'));
+
+  const text = `${basePolicy}\n${cmd}\n${net}\n${env}\n`;
+  const parsed = parsePolicy(text);
+  assert.equal(parsed.ok, true, JSON.stringify(parsed.errors));
+
+  const curl = judge(text, { tool: 'Bash', input: { command: 'curl https://example.com' } });
+  assert.equal(curl.verdict, 'deny');
+  assert.equal(curl.ruleId, 'custom-exec-1');
+
+  const netHit = judge(text, { tool: 'WebFetch', input: { url: 'https://tracker.example.com/x' } });
+  assert.equal(netHit.verdict, 'ask');
+  assert.equal(netHit.ruleId, 'custom-net-1');
+
+  const envHit = judge(text, { tool: 'Bash', input: { command: 'printenv AWS_SECRET_ACCESS_KEY' } });
+  assert.equal(envHit.verdict, 'allow');
+
+  const readBack = Presets.customRules(parsed.policy);
+  assert.equal(readBack.length, 3);
+  assert.deepEqual(readBack.map((rule) => rule.value), ['curl', 'tracker.example.com', 'AWS_SECRET_ACCESS_KEY']);
+
+  assert.equal(Presets.findDuplicate(parsed.policy, { type: 'exec', value: 'curl', verdict: 'deny' }), 'custom-exec-1');
+  assert.equal(Presets.findDuplicate(parsed.policy, { type: 'exec', value: 'curl', verdict: 'allow' }), null, '同一命令但裁决不同不算重复');
+
+  const afterRemove = Presets.removeRules(text, ['custom-net-1'], Matrix);
+  assert.equal(afterRemove.removed, 1);
+  assert.equal(afterRemove.text.includes('custom-net-1'), false);
+  assert.equal(parsePolicy(afterRemove.text).ok, true);
+});
+
+test('自定义规则 id 按类型递增，不会覆盖已有的', () => {
+  const policy = { rules: [{ id: 'custom-exec-1' }, { id: 'custom-exec-3' }, { id: 'custom-net-2' }] };
+  assert.equal(Presets.nextCustomId(policy, 'exec'), 'custom-exec-4');
+  assert.equal(Presets.nextCustomId(policy, 'net'), 'custom-net-3');
+  assert.equal(Presets.nextCustomId(policy, 'env'), 'custom-env-1');
+});

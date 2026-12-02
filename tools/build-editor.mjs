@@ -37,6 +37,15 @@ const PRESET_EXPORTS = [
   'applyStates',
   'removeRules',
   'presetPreview',
+  'CUSTOM_TYPES',
+  'CUSTOM_VERDICTS',
+  'CUSTOM_VERDICT_LABELS',
+  'customTypeById',
+  'normalizeCustomValue',
+  'nextCustomId',
+  'customBlock',
+  'customRules',
+  'findDuplicate',
 ];
 
 const MATRIX_EXPORTS = [
