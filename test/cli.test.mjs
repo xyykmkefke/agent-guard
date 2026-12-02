@@ -188,7 +188,18 @@ test('锚点：anchor 落盘，verify --anchor 通过；截断后失败', () => 
 test('help 列出全部子命令', () => {
   const result = cli(['help']);
   assert.equal(result.status, 0);
-  for (const cmd of ['init', 'observe', 'check', 'draft', 'label', 'run', 'review', 'verify', 'anchor']) {
+  for (const cmd of ['init', 'observe', 'check', 'draft', 'label', 'run', 'review', 'verify', 'anchor', 'version']) {
     assert.ok(result.stdout.includes(cmd), `help 缺少 ${cmd}`);
   }
+});
+
+test('version / --version 打印 package.json 里的版本，且与标题一致', () => {
+  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  for (const flag of ['version', '--version', '-v']) {
+    const result = cli([flag]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), pkg.version);
+  }
+  const help = cli(['help']);
+  assert.ok(help.stdout.includes(`v${pkg.version}`), '帮助标题的版本号要和 package.json 一致');
 });

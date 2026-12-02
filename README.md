@@ -117,6 +117,8 @@ node src/cli.js verify --anchor                    # 链 + 锚点一起校验
 
 退出码：`0` allow / `2` deny（Claude Code 的阻断码）/ `3` ask / `4` 配置或输入错误。
 
+查版本用 `guard --version`（或 `agent-guard --version`），打印的是 `package.json` 里的版本；`guard help` 的标题也读同一处，不会再出现标题写着老版本号的情况。
+
 ### 4.0 装完先体检：`npm run doctor`
 
 ```bash

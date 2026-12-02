@@ -17,7 +17,17 @@ import { runDoctor, formatDoctor } from './doctor.js';
 
 const HOME = os.homedir();
 
-const HELP = `guard —— Agent 执行前的边界层（v0.3）
+// 版本只认 package.json 一处：写死在帮助标题里，改版本时会漂。
+function readVersion() {
+  try {
+    return JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version ?? '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
+const VERSION = readVersion();
+
+const HELP = `guard —— Agent 执行前的边界层（v${VERSION}）
 
 用法：
   guard init [--dir <项目目录>] [--force]
@@ -37,6 +47,7 @@ const HELP = `guard —— Agent 执行前的边界层（v0.3）
                                                         关键防护是否真生效、审计链完不完整
                                                         退出码 0 全过 / 1 有警告 / 2 有缺口
   guard help
+  guard version                                           打印版本号
 
 约定：
   - 未给 --policy 时依次找 ./guard.policy、~/.guard/guard.policy
@@ -696,6 +707,11 @@ export async function main(argv) {
     case '--help':
     case '-h':
       console.log(HELP);
+      return 0;
+    case 'version':
+    case '--version':
+    case '-v':
+      console.log(VERSION);
       return 0;
     default:
       console.error(`未知子命令：${command}\n`);

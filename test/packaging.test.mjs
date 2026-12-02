@@ -36,6 +36,14 @@ test('统一入口能跑：--help 退出 0，未知子命令透传给 guard CLI 
   const bad = spawnSync(process.execPath, [entry, 'definitely-not-a-command'], { encoding: 'utf8' });
   assert.ok(bad.stderr.includes('未知') || bad.stdout.includes('未知'), '未知子命令应给出人话提示');
   assert.notEqual(bad.status, 0, '未知子命令不能假装成功');
+
+  // 装完第一件事往往是 `agent-guard --version`，不能落进「未知子命令」。
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  for (const flag of ['--version', '-v', 'version']) {
+    const v = spawnSync(process.execPath, [entry, flag], { encoding: 'utf8' });
+    assert.equal(v.status, 0, v.stderr);
+    assert.equal(v.stdout.trim(), pkg.version, `${flag} 应打印 package.json 的版本`);
+  }
 });
 
 test('装成包之后提示语换成 agent-guard，而不是仓库里才有的 npm run', async () => {
