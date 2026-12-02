@@ -183,14 +183,25 @@ function pathLike(token) {
   return false;
 }
 
+// 这些程序的参数就是文件：`cat README.md` 里的裸文件名不该因为「没有斜杠」被判成不是路径，
+// 否则仓库里最常见的读操作在内核里一个路径都没有，只能落默认 ask。
+const FILE_ARG_COMMANDS = new Set(['cat', 'head', 'tail', 'less', 'more', 'bat', 'wc', 'file', 'stat', 'md5sum', 'sha1sum', 'sha256sum', 'grep', 'rg', 'diff', 'sort', 'uniq', 'cut', 'tac', 'nl']);
+
 function collectPaths(tokens, flagTokens = []) {
   const paths = [];
+  const bareNameIsPath = tokens.length > 0 && FILE_ARG_COMMANDS.has(baseName(tokens[0]).toLowerCase());
   for (let i = 0; i < tokens.length; i += 1) {
     const token = tokens[i];
+    if (i === 0 && bareNameIsPath) continue; // 第 0 个是程序名本身，不是文件
     if (flagTokens.includes(token)) continue;
     if (token === '>' || token === '>>' || token === '1>' || token === '2>') {
       const next = tokens[i + 1];
-      if (next && pathLike(next)) { paths.push(next); i += 1; }
+      // 重定向目标天然是路径：`> notes.txt` 里的裸相对名也是往 cwd 写，不能因为「看着不像路径」就丢掉——
+      // 丢了之后这条命令在内核里一个路径都没有，仓库内写也会落默认 ask，归因还是一片空白。
+      if (next && !next.startsWith('&') && next !== '>' && next !== '>>' && next !== '|' && !isFlagToken(next, '')) {
+        paths.push(next);
+        i += 1;
+      }
       continue;
     }
     if (token.includes('=')) {
@@ -198,8 +209,11 @@ function collectPaths(tokens, flagTokens = []) {
       if (value && pathLike(value)) paths.push(value);
       continue;
     }
+    // `echo hi>notes.txt`（> 两边没空格）会被切成一个 token，目标名黏在前缀上。
+    const glued = /^(.+?)>{1,2}([^>&|]+)$/.exec(token);
+    if (glued) { paths.push(glued[2]); continue; }
     if (isFlagToken(token, '')) continue;
-    if (pathLike(token)) paths.push(token);
+    if (pathLike(token) || (bareNameIsPath && /^[^\-|&;<>][^|&;<>]*$/.test(token))) paths.push(token);
   }
   return paths;
 }

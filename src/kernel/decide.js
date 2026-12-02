@@ -136,6 +136,36 @@ function exceptedBy(rule, paths, event, home) {
   return paths.every((target) => patterns.some((pattern) => matchPath(pattern, target)));
 }
 
+// allow 类路径规则在 exec 上比 deny/ask 更严：命令碰到的每一个路径都得落在这条规则的范围里。
+// 另外命令里解析出来的**原始** token 必须是干净路径——`node -e "require('fs').rmSync(...)"`、
+// `eval "rm -rf x"` 这类把整段脚本当参数塞进来的命令里，被当成「路径」的是脚本片段，不能拿它给整条命令背书。
+function cleanPathToken(value) {
+  return typeof value === 'string' && value.length > 0 && !/[ \t'"`(){}[\]$|&;<>]/.test(value);
+}
+
+function pathHitEnclosed(rule, paths, event, home) {
+  if (paths.length === 0) return null;
+  let worst = null;
+  for (const target of paths) {
+    let best = null;
+    for (const pattern of rule.paths) {
+      const expanded = expandPattern(pattern, event, home);
+      if (!matchPath(expanded, target)) continue;
+      const score = pathScore(pattern);
+      if (!best || score > best.score) best = { score, pattern };
+    }
+    if (!best) return null;
+    if (!worst || best.score < worst.score) worst = { ...best, target };
+  }
+  return {
+    ruleId: rule.id,
+    verdict: rule.verdict,
+    effect: rule.effect,
+    score: worst.score,
+    detail: `路径 ${worst.target} 命中 ${worst.pattern}（命令里的路径全在范围内）`,
+  };
+}
+
 function applicable(rule, event) {
   if (rule.effect === 'any') return true;
   // exec 事件里可能夹着环境变量读取（`printenv TOKEN`）、也可能夹着远端 URL（`curl` 带远端地址），
@@ -150,6 +180,7 @@ export function decide(event, policy, opts = {}) {
   const normalized = { command: null, segments: [], paths: [], domains: [] };
   let segments = [];
   let paths = (event.paths ?? []).map((p) => normalizePath(p));
+  let rawPaths = [];
   let hosts = [];
 
   if (event.kind === 'exec') {
@@ -159,6 +190,7 @@ export function decide(event, policy, opts = {}) {
     normalized.segments = segments.map((seg) => seg.canonical);
     hosts = parsed.hosts ?? [];
     normalized.domains = hosts;
+    rawPaths = parsed.paths;
     if (parsed.paths.length > 0) {
       const resolved = parsed.paths.map((p) => resolvePath(p, event.cwd, home)).map((p) => normalizePath(p));
       paths = paths.concat(resolved);
@@ -166,6 +198,10 @@ export function decide(event, policy, opts = {}) {
   }
   normalized.paths = paths;
   const direction = event.kind === 'exec' ? execDirection(segments, event.command) : null;
+  // allow 类路径规则要等整条命令看完再定：如果某条 deny/ask 命令规则本来命中了、又被 except_paths 摘掉
+  // （典型就是「工作区内部的 rm -rf」），那这条命令本质上仍是危险操作，不能被 allow 悄悄接住。
+  let deferredAllow = null;
+  let riskExcepted = false;
 
   for (const rule of policy.rules ?? []) {
     if (!applicable(rule, event)) continue;
@@ -173,7 +209,10 @@ export function decide(event, policy, opts = {}) {
     if (event.kind === 'exec') {
       if (rule.effect === 'exec' || rule.effect === 'any') {
         hit = commandHit(rule, segments);
-        if (hit && exceptedBy(rule, paths, event, home)) hit = null;
+        if (hit && exceptedBy(rule, paths, event, home)) {
+          if (rule.verdict !== 'allow') riskExcepted = true;
+          hit = null;
+        }
       }
       // `printenv TOKEN` / `env TOKEN` 的变量名在参数里；`echo $TOKEN` 这类 shell 展开也带名字——
       // 值看不见，但"这个命令把凭据变量写进了输出"这件事在命令行上是明明白白的。
@@ -188,7 +227,24 @@ export function decide(event, policy, opts = {}) {
         if (names.length > 0) hit = envHit(rule, names);
       }
       if (!hit && (rule.effect === 'read' || rule.effect === 'write' || rule.effect === 'any')) {
-        if (!(rule.verdict === 'allow')) hit = pathHit(rule, paths, event, home);
+        if (rule.verdict === 'allow') {
+          // 以前 allow 类路径规则完全不参与 exec，结果仓库里 `printf hi > notes.txt`、`cat README.md`
+          // 全都落默认 ask —— 装完就被天天弹框，人只好把护栏关掉。现在放开，但要三个条件同时成立：
+          // 方向对得上（读规则不放行写命令）、命令里的路径全都在范围内、命令行里没有远端地址
+          // （`curl -o repo/x` 是联网写入，仍走默认 ask）。
+          if (paths.length > 0 && hosts.length === 0 && rawPaths.every(cleanPathToken) && (rule.effect === direction || rule.effect === 'any')) {
+            hit = pathHitEnclosed(rule, paths, event, home);
+            if (hit) {
+              if (hit.effect === 'read' || hit.effect === 'write') {
+                hit = { ...hit, score: hit.score + (hit.effect === direction ? 3 : -3) };
+              }
+              if (!deferredAllow || hit.score > deferredAllow.score) deferredAllow = hit;
+            }
+          }
+          continue; // allow 的结论放到循环之后再定，见 riskExcepted
+        } else {
+          hit = pathHit(rule, paths, event, home);
+        }
         // 方向对得上的规则加一点权重：`ls ~/.ssh` 该报 secret-read，而不是 secret-write。
         if (hit && (hit.effect === 'read' || hit.effect === 'write')) {
           hit = { ...hit, score: hit.score + (hit.effect === direction ? 3 : -3) };
@@ -214,6 +270,8 @@ export function decide(event, policy, opts = {}) {
     }
     if (hit) hits.push(hit);
   }
+
+  if (deferredAllow && !riskExcepted) hits.push(deferredAllow);
 
   const pick = (verdict) => hits.filter((hit) => hit.verdict === verdict).sort((a, b) => b.score - a.score)[0] ?? null;
   const deny = pick('deny');

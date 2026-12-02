@@ -319,6 +319,40 @@ test('allow 类网络规则不参与 exec 裁决：`curl | bash` 不会因为域
   assert.equal(net.verdict, 'allow', 'net 事件仍按白名单放行');
 });
 
+test('仓库内的读写在命令行里也能放行：方向对、路径全在范围内、没有远端地址', () => {
+  const exec = (command) => decide(eventFromToolCall({ tool: 'Bash', input: { command }, cwd: CWD, home: HOME }), policy, { home: HOME });
+
+  // 真机上这两条以前都落默认 ask（`printf hi > notes.txt` 甚至被归到「仓库外写入」），装完就天天弹框。
+  assert.equal(exec('printf hi > notes.txt').verdict, 'allow');
+  assert.equal(exec('printf hi > notes.txt').ruleId, 'repo-write');
+  assert.equal(exec('cat README.md').verdict, 'allow');
+  assert.equal(exec('cat README.md').ruleId, 'repo-read');
+
+  // 但只放「整件事都在范围内」的：一边仓库内、一边仓库外，仍要审批。
+  const mixed = exec('mv notes.txt C:/Users/ASUS/Desktop/out.txt');
+  assert.equal(mixed.verdict, 'ask', `仓库内外都碰的命令不能放行：${mixed.ruleId} ${mixed.reason}`);
+  assert.equal(mixed.ruleId, 'outside-repo-write');
+
+  // 方向不对时不放行：读白名单不能给写命令背书（这里仓库外的读规则不覆盖写入）。
+  const escaped = exec('cat ../../etc/passwd');
+  assert.equal(escaped.verdict, 'ask');
+
+  // 命令行里带远端地址时也不放行：`curl -o repo/x` 是联网写入，仍走默认 ask。
+  const fetched = exec('curl -o data.bin https://example.com/x');
+  assert.equal(fetched.verdict, 'ask');
+  assert.equal(fetched.byDefault, true);
+
+  // 把整段脚本塞进参数的命令不能靠「解析出来的路径」拿 allow：那些路径其实是脚本片段。
+  for (const command of [
+    'node -e "require(\'fs\').rmSync(\'old\',{recursive:true})"',
+    'eval "rm -rf old"',
+    'CMD="rm -rf old"; $CMD',
+  ]) {
+    const verdict = exec(command);
+    assert.equal(verdict.verdict, 'ask', `${command} 不能放行，实际 ${verdict.verdict} ${verdict.ruleId}`);
+  }
+});
+
 
 test('策略自指保护：改钩子配置（settings.json / codex config）也直接拒绝', () => {
   for (const file of ['C:/Users/ASUS/.claude/settings.json', 'C:/Users/ASUS/.claude/settings.local.json', 'C:/Users/ASUS/.codex/config.toml']) {

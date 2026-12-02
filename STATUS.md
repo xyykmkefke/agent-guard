@@ -6,6 +6,13 @@
 
 ## 阶段
 
+- **v0.13.1 仓库内的日常读写不再落默认 ask（2026-12-03）**
+  - 起因是 Linux 上接真 `claude`（headless `-p`，mock 模型）跑 allow 场景：`printf hi > /tmp/cc-work/inside.txt` 被判 `outside-repo-write`（ask），`cat README.md` 直接「未命中任何规则」。根因两条：①allow 类路径规则完全不参与 exec 裁决（设计上怕「读白名单顺带给命令放行」），于是仓库内读写只剩 `outside-repo-write` 那条 `**` 兜着；②重定向目标只认「看着像路径」的 token，`> notes.txt` 这种裸相对名在内核里根本不算路径。装完就天天弹框，等于逼人关护栏。
+  - 改法（`src/kernel/decide.js`）：新增 `pathHitEnclosed`，allow 类路径规则参与 exec，但五个条件同时成立才认——方向对得上（`repo-read` 不背书写命令）、命令里每个路径都在这条规则范围内（`mv 仓库内/a /etc/b` 不算）、命令行没有远端地址（`curl -o repo/x` 仍 ask）、解析出的原始 token 是干净路径（`node -e "…"`、`eval "…"`、`CMD=...; $CMD` 不给 allow）、并且没有「deny/ask 命令规则命中却被 `except_paths` 摘掉」的情况（工作区内的 `rm -rf` 仍按危险处理，allow 不能接住）。
+  - 改法（`src/kernel/argv.js`）：重定向目标不再要求 `pathLike`——`> notes.txt` 的裸相对名按 cwd 解析；`>notes.txt`（无空格）从粘连 token 里拆出来；`cat/head/tail/grep/rg/...` 这类「参数就是文件」的命令，裸文件名也算路径。
+  - 测试：`test/kernel.test.mjs` 新增「仓库内读写放行 + 六种不放行形态」一条大用例（内含 `node -e` / `eval` / 变量拼接的对抗形态），内核 25 项通过；全套 **133 项全过**（Windows 上 1 条软链用例跳过），对抗语料 **31/31** 仍全部被拦或挂起，`hook-check` 6/6、`real-harness-check` 五场景一致。
+  - 重建 `dist/guard-editor.html`（内联内核 5 个文件随之更新）；`docs/内核接口约定.md` 与 `docs/策略文件说明.md` 里「allow 不参与 exec」的旧口径改为新规则。
+  - 版本 0.13.0 → **0.13.1**。
 - **跨平台：Linux 真机跑通，并抓出「装成包后 `guard` 静默不执行」（2026-12-03）**
   - 环境：云主机 Linux、Node v22.23.4、npm 10.9.9。私有仓库在这台机器上没有凭据，用 `git archive` 打的 tarball 传过去验证，与代码无关。
   - 测试：Linux 上 `node --test` **133 项全过、0 跳过**（Windows 上那条「POSIX 才跑」的软链用例这回真跑了）。
