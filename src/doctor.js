@@ -16,6 +16,9 @@ import { AuditLog, defaultLogPath } from './audit/log.js';
 
 const LEVELS = { ok: 0, warn: 1, fail: 2 };
 
+// Claude Code 会经过 PreToolUse 的工具名。漏一个，那个工具就完全不进 guard。
+const TOOLS = ['Bash', 'Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'mcp__demo__ping'];
+
 function probe(tool, input, cwd, home) {
   const event = eventFromToolCall({ tool, input, cwd, home, harness: 'doctor' });
   return event;
@@ -123,6 +126,8 @@ function checkHook(settingsPath, policyPath) {
   if (!command) {
     return { level: 'fail', title: '钩子没挂上', detail: 'settings.json 里没有 agent-guard 的 PreToolUse 钩子', fix: 'npm run setup' };
   }
+  const group = groups.find((item) => (item.hooks ?? []).some((hook) => hook.command === command));
+  const hook = group?.hooks?.find((item) => item.command === command);
   const paths = quoted(command);
   const nodePath = paths.find((item) => /node(\.exe)?$/i.test(item));
   const policyInHook = paths.find((item) => /guard\.policy$/.test(item));
@@ -132,8 +137,27 @@ function checkHook(settingsPath, policyPath) {
   if (policyInHook && path.resolve(policyInHook) !== path.resolve(policyPath)) {
     problems.push(`钩子指向 ${policyInHook}，不是本次检查的 ${policyPath}`);
   }
+  // matcher 是正则：少写一个工具名，那个工具的调用就完全不经过 guard，而且没有任何提示。
+  const matcher = group?.matcher;
+  if (matcher) {
+    let re = null;
+    try {
+      re = new RegExp(`^(?:${matcher})$`);
+    } catch {
+      problems.push(`钩子 matcher 不是合法正则：${matcher}`);
+    }
+    if (re) {
+      const missing = TOOLS.filter((tool) => !re.test(tool));
+      if (missing.length) problems.push(`matcher 漏了这些工具：${missing.join(', ')}`);
+    }
+  } else {
+    problems.push('钩子没有 matcher，所有工具调用都会进来（可能是故意的，但也更吵）');
+  }
+  if (typeof hook?.timeout === 'number' && hook.timeout < 10) {
+    problems.push(`钩子 timeout 只有 ${hook.timeout}s，内核读策略 + 写审计一般要 1s 以上`);
+  }
   if (problems.length) {
-    return { level: 'warn', title: '钩子挂了，但有对不上的路径', detail: problems.join('；'), fix: 'npm run setup（幂等，会修正本项目的钩子）' };
+    return { level: 'warn', title: '钩子挂了，但有对不上的地方', detail: problems.join('；'), fix: 'npm run setup（幂等，会修正本项目的钩子）' };
   }
   return { level: 'ok', title: '钩子已挂上', detail: `node: ${nodePath ?? '未识别'} · 策略: ${policyInHook ?? '未识别'}` };
 }

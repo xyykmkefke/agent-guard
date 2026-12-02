@@ -87,6 +87,21 @@ test('换路径时原地更新，不重复追加（claude 换到别处或仓库�
   assert.ok(settings.hooks.PreToolUse[0].hooks[0].command.includes('C:/new/guard.policy'));
 });
 
+test('matcher 也会跟着升级：只换命令不换 matcher，漏掉的工具会一直漏', () => {
+  const command = buildCommand();
+  const seeded = {
+    hooks: {
+      PreToolUse: [{ matcher: 'Bash|Read', hooks: [{ type: 'command', command, timeout: 30 }] }],
+    },
+  };
+  const { settings, changed, updated } = mergePreToolUse(seeded, command);
+  assert.equal(changed, true, '命令没变但 matcher 要升级，必须算改动');
+  assert.equal(updated, 1);
+  assert.equal(settings.hooks.PreToolUse[0].matcher, MATCHER);
+  assert.ok(MATCHER.includes('MultiEdit'), 'matcher 要覆盖多行编辑');
+  assert.ok(MATCHER.includes('NotebookEdit'), 'matcher 要覆盖 notebook 编辑');
+});
+
 test('卸载只摘自己的钩子：用户的钩子和无关配置都还在，重复卸载无副作用', () => {
   const userSettings = {
     model: 'opus',

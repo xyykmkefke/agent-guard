@@ -6,6 +6,12 @@
 
 ## 阶段
 
+- **v0.9.0 钩子 matcher 覆盖到多行编辑（2026-12-02）**
+  - doctor 新增 matcher 覆盖检查：把 matcher 当正则，逐个测 Claude Code 的工具名，漏一个就点名。**在这台机器上抓到了真问题**——旧 matcher 缺 `MultiEdit` / `NotebookEdit`，也就是说走这两个工具的编辑从来没进过 guard。
+  - `MATCHER` 扩成 `Bash|Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep|WebFetch|WebSearch|mcp__.*`；`examples/claude-code-settings.json`、README、`docs/G0` 同步。
+  - 修 `mergePreToolUse` 的升级盲区：过去只比较 command，命令没变就判「无需改动」，matcher 永远升不上去。现在命令与 matcher 任一变化都算改动。
+  - 本机已重跑 `npm run setup` 更新钩子（settings.json 有备份），`guard doctor` 的钩子项从 ⚠ 变 ✓。工作区外强删那条仍是 ✗，需要人在编辑器里保存一次。
+  - 测试 116（+2：matcher 漏工具要点名；matcher 变更必须算改动）。
 - **v0.8.1 缺口旁边直接能给改法（2026-12-02）**
   - doctor 的修正建议带上了机器可读动作（`{presetId, state}`），页面在对应缺口旁显示「按建议改好」：调预设状态 → 重算策略文本 → 跳到预设面板，提示「按保存写盘」。
   - 仍然不替用户写盘：函数只改编辑器里的文本，保存要人手点。安全边界没放松。

@@ -28,7 +28,7 @@ const DEFAULT_LOG = path.join(HOME, '.guard', 'audit.jsonl');
 
 // 认自己装过的钩子：命令里同时有 cli.js 与 --harness claude-code。
 // 只认这两样，避免把别人（或你手写）的钩子误判成自己的。
-export const MATCHER = 'Bash|Read|Write|Edit|Glob|Grep|WebFetch|WebSearch|mcp__.*';
+export const MATCHER = 'Bash|Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep|WebFetch|WebSearch|mcp__.*';
 const GUARD_MARKERS = ['cli.js', '--harness claude-code'];
 
 export function isGuardHook(hook) {
@@ -103,8 +103,16 @@ export function mergePreToolUse(settings, command) {
     const index = hooks.findIndex(isGuardHook);
     if (index >= 0) {
       const before = hooks[index].command;
+      // matcher 也要跟着升级：只换命令不换 matcher，漏掉的工具会一直漏下去。
+      const beforeMatcher = group.matcher;
       hooks[index].command = command;
-      return { settings: next, changed: before !== command, added: 0, updated: 1 };
+      group.matcher = MATCHER;
+      return {
+        settings: next,
+        changed: before !== command || beforeMatcher !== MATCHER,
+        added: 0,
+        updated: 1,
+      };
     }
   }
 

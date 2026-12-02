@@ -17,6 +17,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const example = fs.readFileSync(path.join(root, 'examples', 'guard.policy'), 'utf8');
 const cliPath = path.join(root, 'src', 'cli.js').replace(/\\/g, '/');
 const HOME = 'C:/Users/tester';
+const FULL_MATCHER = 'Bash|Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep|WebFetch|WebSearch|mcp__.*';
 
 function sandbox() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-doctor-'));
@@ -26,7 +27,7 @@ function sandbox() {
   fs.writeFileSync(policyPath, example, 'utf8');
   const command = `"${process.execPath.replace(/\\/g, '/')}" "${cliPath}" run --harness claude-code --policy "${policyPath.replace(/\\/g, '/')}"`;
   fs.writeFileSync(settingsPath, JSON.stringify({
-    hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command, timeout: 30 }] }] },
+    hooks: { PreToolUse: [{ matcher: FULL_MATCHER, hooks: [{ type: 'command', command, timeout: 30 }] }] },
   }), 'utf8');
   return { dir, policyPath, settingsPath, logPath, command };
 }
@@ -79,6 +80,19 @@ test('钩子没挂 / 钩子里的 node 不存在都会报出来', () => {
   const missingNode = run(box);
   assert.equal(missingNode.level, 'warn');
   assert.match(formatDoctor(missingNode), /钩子里的 node 不存在/);
+});
+
+test('matcher 漏工具会被点出来：漏了 Write，写操作就完全不进 guard', () => {
+  const box = sandbox();
+  const narrow = `"${process.execPath.replace(/\\/g, '/')}" "${cliPath}" run --harness claude-code --policy "${box.policyPath.replace(/\\/g, '/')}"`;
+  fs.writeFileSync(box.settingsPath, JSON.stringify({
+    hooks: { PreToolUse: [{ matcher: 'Bash|Read', hooks: [{ type: 'command', command: narrow, timeout: 30 }] }] },
+  }), 'utf8');
+  const report = run(box);
+  const hook = report.sections.find((section) => section.name === '钩子').items[0];
+  assert.equal(hook.level, 'warn');
+  assert.match(hook.detail, /matcher 漏了这些工具/);
+  assert.match(hook.detail, /Write/);
 });
 
 test('审计链被改过：报 fail 并指出第几条', () => {
