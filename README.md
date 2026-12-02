@@ -62,7 +62,7 @@ npm run uninstall      # 只摘掉 guard 自己的那条钩子，策略与审计
 npm run setup -- --force   # 想重置默认策略
 ```
 
-一句话边界：**Codex 只有回合结束通知，guard 在 Codex 下只能记录、不能拦**（证据见 `docs/G0-钩子能力.md`）；Claude Code 的三态拦截已在真机 CLI 上跑过四场景（`docs/真机实测-ClaudeCode.md`），但用的是 mock 模型层——真实模型会不会换个写法绕开归一，仍属 `STATUS.md` 已知项。
+一句话边界：**Codex 只有回合结束通知，guard 在 Codex 下只能记录、不能拦**（证据见 `docs/G0-钩子能力.md`）；Claude Code 的三态拦截已在真机 CLI 上跑过四场景（`docs/真机实测-ClaudeCode.md`），但用的是 mock 模型层——真实模型会不会换个写法绕开归一，仍属 `STATUS.md` 已知项。跨平台：Linux 上跑过 133 项测试 + 空 `HOME` 安装 + 钩子层六种裁决 + 编辑器读写，`npm i -g` 的软链入口也验过（`docs/真机实测-Linux.md`）；macOS 还没跑。
 
 ## 1. 用途
 

@@ -6,6 +6,16 @@
 
 ## 阶段
 
+- **跨平台：Linux 真机跑通，并抓出「装成包后 `guard` 静默不执行」（2026-12-03）**
+  - 环境：云主机 Linux、Node v22.23.4、npm 10.9.9。私有仓库在这台机器上没有凭据，用 `git archive` 打的 tarball 传过去验证，与代码无关。
+  - 测试：Linux 上 `node --test` **133 项全过、0 跳过**（Windows 上那条「POSIX 才跑」的软链用例这回真跑了）。
+  - 安装：空 `HOME` 下 `setup --dry-run` → `setup` → 体检 13 项全过、退出 0 → 重装不动文件 → `--force` 后策略哈希不变 → `--uninstall` 后 `settings.json` 回到 `{}`。生成的钩子命令是绝对路径 + 双引号，`sh -c` 能原样执行。
+  - 钩子层六种裁决（用 settings.json 里那条命令本体灌载荷）：改 `~/.claude/settings.json` deny/2、改 `~/.codex/config.toml` deny/2、`rm -rf` deny/2、工作区内写 allow/0、`curl https://…` ask/0（理由带域名）、`cat ~/.ssh/id_rsa` deny/2；审计按 `prev_hash` 接链。`~` 路径按 `$HOME` 展开，换 `HOME` 整套跟着走。
+  - 对抗语料 31/31、`hook-check` 6/6、`doctor` 全过；编辑器服务页面 200（139 KB 内联、零外部请求）、无 token 一律 401、`GET /api/policy` 与 `/api/doctor` 正常、`PUT /api/policy` 写回并生成 `.bak-<时间戳>`。
+  - **抓到两个发布后才显形的 bug**（Windows 上 npm 出 `.cmd` shim，不会暴露）：①`agent-guard --version` 落进「未知子命令」退出 4；②`guard help` 标题写死 `v0.3`。两个一起修：版本号只认 `package.json`，帮助标题与 `version / --version / -v` 都读它。
+  - **更严重的一条**：`guard --version` 什么都不打印、退出码 0。POSIX 上 npm 把 bin 建成符号链接（`bin/guard → …/src/cli.js`），三个脚本的直跑判据在比 `path.resolve(argv[1])` 与 `fileURLToPath(import.meta.url)`，软链下永远不等，`main()` 根本没被调用——表现是「装成功了但没反应」。新增 `src/util/is-main.js`（两边先 `realpathSync` 再比），`src/cli.js` / `tools/setup.mjs` / `tools/editor-server.mjs` 统一改用它；补一条只在 POSIX 跑的软链用例，修前必红。
+  - 复验：同一台机器重新 `npm pack` + `npm i -g --prefix`，`guard --version` = `0.13.0`、`guard help` 首行 `v0.13.0`、`agent-guard --version` = `0.13.0`、`agent-guard setup --dry-run` 正常。
+  - 记录在 `docs/真机实测-Linux.md`；macOS 仍未跑，Linux 上也没接真实 Claude Code 会话（钩子层是用真实载荷形状喂的）。
 - **v0.13.0 命令行里的远端 URL 不再被当成路径（2026-12-02）**
   - 起因是真机 TUI 审计：`curl https://example.com/data` 归一后拼成 `…/cc-tui/https:/example.com/data`，命中 `outside-repo-write`（ask），`net-*` 规则从没参与过——归因错、审计噪声大，做误拦率标注会失真。
   - 改法（`src/kernel/argv.js` / `src/kernel/decide.js`）：新增 `isRemoteUrl` / `collectRemoteHosts`，远端 scheme（http(s)/ftp(s)/ws(s)/ssh/git/sftp/rsync）的 token 不再进 `pathLike`，改为抽出主机名放进 `normalizeCommand().hosts`；`decide` 把它算成 `normalized.domains`。
