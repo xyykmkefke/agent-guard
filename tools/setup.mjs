@@ -14,6 +14,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { runDoctor } from '../src/doctor.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI_PATH = path.join(ROOT, 'src', 'cli.js');
@@ -293,9 +294,28 @@ function doInstall(argv, paths) {
   }
 
   printNextSteps(paths);
+  if (!hasFlag(argv, 'no-doctor')) printInstallCheck(paths);
   console.log('');
   console.log('提醒：Codex 目前只有回合结束通知，没有执行前钩子，所以 guard 在 Codex 下只能记录、不能拦。');
   return 0;
+}
+
+// 装完立刻体检：新手最需要的不是「装好了」，而是「装的这套真的会拦」。
+function printInstallCheck(paths) {
+  const report = runDoctor({ policyPath: paths.policy, settingsPath: paths.settings, logPath: paths.log });
+  const items = report.sections.flatMap((section) => section.items);
+  const bad = items.filter((item) => item.level !== 'ok');
+  console.log('');
+  if (bad.length === 0) {
+    console.log(`体检：✓ 全过（${items.length} 项：策略能解析、钩子已挂、六条防护探针都按预期裁决）`);
+    return;
+  }
+  console.log(`体检：${report.level === 'fail' ? '✗ 有缺口' : '⚠ 有警告'}（${bad.length}/${items.length} 项要处理）`);
+  for (const item of bad.slice(0, 4)) {
+    console.log(`  ${item.level === 'fail' ? '✗' : '⚠'} ${item.title} · ${item.detail}`);
+  }
+  if (bad.length > 4) console.log(`  …还有 ${bad.length - 4} 项`);
+  console.log('  细节与修正建议：npm run doctor');
 }
 
 function main(argv) {
@@ -313,6 +333,7 @@ function main(argv) {
   --policy <文件>     策略位置（默认 ~/.guard/guard.policy）
   --log <文件>        审计日志位置（默认 ~/.guard/audit.jsonl）
   --force             策略已存在时也覆盖
+  --no-doctor         装完不做体检（默认会跑一次，只看不写）
 `);
     return 0;
   }

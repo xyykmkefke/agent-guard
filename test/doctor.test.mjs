@@ -99,7 +99,7 @@ test('审计链被改过：报 fail 并指出第几条', () => {
   assert.match(formatDoctor(tampered), /审计链断了/);
 });
 
-test('死规则：审计里从没命中过的规则会被列出来，但只是警告', () => {
+test('死规则：审计里从没命中过的规则会被列出来，探针命中过的不算死', () => {
   const box = sandbox();
   const parsed = parsePolicy(example).policy;
   const event = eventFromToolCall({ tool: 'Bash', input: { command: 'git status' }, cwd: box.dir, home: HOME });
@@ -107,7 +107,11 @@ test('死规则：审计里从没命中过的规则会被列出来，但只是�
   const report = run(box);
   const dead = report.sections.find((section) => section.name === '规则').items[0];
   assert.equal(dead.level, 'warn');
-  assert.match(dead.detail, /secret-read|net-allow/);
+  assert.match(dead.detail, /net-allow/);
+  assert.match(dead.detail, /只在体检探针里命中/);
+  // secret-read 在探针里真命中过（读私钥被拒），不该被劝删
+  assert.ok(!/^secret-read/.test(dead.detail), '探针命中过的规则不能算死规则');
+  assert.match(dead.detail, /secret-read/);
 });
 
 test('体检纯只读：跑完目录里没有新文件', () => {

@@ -163,12 +163,13 @@ function checkProbes(policy, { policyPath, cwd, home }) {
       title: spec.title,
       detail: `实际裁决 ${result.verdict}${result.ruleId ? `（${result.ruleId}）` : ''}${result.byDefault ? '，走默认态' : ''}`,
       fix: pass ? null : spec.fix,
+      ruleId: result.ruleId ?? null,
     });
   }
   return items;
 }
 
-function checkDeadRules(records, policy, home) {
+function checkDeadRules(records, policy, home, probeHits = new Set()) {
   if (!records || records.length === 0) {
     return { level: 'ok', title: '死规则统计', detail: '还没有审计记录，先跑几次会话再看' };
   }
@@ -183,15 +184,23 @@ function checkDeadRules(records, policy, home) {
       // 老日志里的字段可能不全，跳过这一条，不影响其他统计
     }
   }
-  const dead = (policy.rules ?? []).map((rule) => rule.id).filter((id) => !hit.has(id));
+  const ids = (policy.rules ?? []).map((rule) => rule.id);
+  const dead = ids.filter((id) => !hit.has(id) && !probeHits.has(id));
+  // 只在探针里命中的规则不是死规则：真实调用还没遇到过那种场景，删了会留下缺口。
+  const probeOnly = ids.filter((id) => !hit.has(id) && probeHits.has(id));
+  const tail = probeOnly.length ? `；另有 ${probeOnly.length} 条只在体检探针里命中（真实调用还没遇到过）：${probeOnly.join(', ')}` : '';
   if (dead.length === 0) {
-    return { level: 'ok', title: '没有死规则', detail: `${records.length} 条历史调用里，每条规则都至少命中过一次` };
+    return {
+      level: 'ok',
+      title: '没有死规则',
+      detail: `${records.length} 条历史调用里，每条规则都至少命中过一次${tail}`,
+    };
   }
   return {
     level: 'warn',
     title: `${dead.length} 条规则从未命中`,
-    detail: dead.join(', '),
-    fix: '不用的规则可以删掉（编辑器里把预设点回「默认」就是真删）；也可能是它被更具体的规则挡住了',
+    detail: dead.join(', ') + tail,
+    fix: '不用的规则可以删掉（编辑器里把预设点回「默认」就是真删）；也可能是它被更具体的规则挡住了。只出现在「只在探针里命中」那栏的别删——真实调用还没遇到那种场景而已',
   };
 }
 
@@ -205,19 +214,23 @@ export function runDoctor(options = {}) {
   const sections = [];
   const policyCheck = checkPolicy(policyPath);
   sections.push({ name: '策略', items: [policyCheck] });
+  let probeItems = [];
 
   const hookCheck = checkHook(settingsPath, policyPath);
   sections.push({ name: '钩子', items: [hookCheck] });
 
   if (policyCheck.policy) {
-    sections.push({ name: '防护', items: checkProbes(policyCheck.policy, { policyPath, cwd, home }) });
+    const probes = checkProbes(policyCheck.policy, { policyPath, cwd, home });
+    sections.push({ name: '防护', items: probes });
+    probeItems = probes;
   }
 
   const auditCheck = checkAudit(logPath);
   sections.push({ name: '审计', items: [auditCheck] });
 
   if (policyCheck.policy) {
-    sections.push({ name: '规则', items: [checkDeadRules(auditCheck.records, policyCheck.policy, home)] });
+    const hits = new Set(probeItems.map((item) => item.ruleId).filter(Boolean));
+    sections.push({ name: '规则', items: [checkDeadRules(auditCheck.records, policyCheck.policy, home, hits)] });
   }
 
   const all = sections.flatMap((section) => section.items);

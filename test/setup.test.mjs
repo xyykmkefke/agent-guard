@@ -119,6 +119,8 @@ test('端到端：--dry-run 不落盘；真装写策略与钩子；再装幂等�
   assert.equal(install.status, 0, install.stdout + install.stderr);
   assert.match(install.stdout, /已写入默认策略/);
   assert.match(install.stdout, /重启 Claude Code/);
+  assert.match(install.stdout, /体检：✓ 全过/, '装完要立刻给出体检结论，不能只说"装好了"');
+  assert.ok(!install.stdout.includes('体检：✗'), '默认策略自身不该有缺口');
   assert.ok(fs.existsSync(paths.policy), '策略应落盘');
   const policyText = fs.readFileSync(paths.policy, 'utf8');
   assert.match(policyText, /repo-read/, '默认策略来自 examples/guard.policy');
@@ -128,10 +130,11 @@ test('端到端：--dry-run 不落盘；真装写策略与钩子；再装幂等�
   const command = settings.hooks.PreToolUse[0].hooks[0].command;
   assert.ok(command.includes(paths.policy.replace(/\\/g, '/')), `hook 应指向刚写的策略：${command}`);
 
-  const again = run(['--settings', paths.settings, '--policy', paths.policy, '--log', paths.log]);
+  const again = run(['--settings', paths.settings, '--policy', paths.policy, '--log', paths.log, '--no-doctor']);
   assert.equal(again.status, 0, again.stdout + again.stderr);
   assert.match(again.stdout, /钩子已是最新/);
   assert.match(again.stdout, /策略已存在/);
+  assert.ok(!again.stdout.includes('体检：'), '--no-doctor 时不该跑体检');
   const after = fs.readFileSync(paths.settings, 'utf8');
   assert.equal(JSON.parse(after).hooks.PreToolUse.length, 1, '二次安装不能多出钩子');
 
