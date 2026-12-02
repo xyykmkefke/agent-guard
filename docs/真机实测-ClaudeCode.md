@@ -16,7 +16,7 @@
 # 1. 取真实 CLI（约 400 MB，一次性）
 npm i @anthropic-ai/claude-code --prefix "%TEMP%\cc-probe"
 
-# 2. 跑四个场景
+# 2. 跑五个场景（v0.11.0 起加了 wrap-deny）
 set GUARD_CLAUDE_BIN=%TEMP%\cc-probe\node_modules\@anthropic-ai\claude-code\bin\claude.exe
 node tools/real-harness-check.mjs      # 或 npm run test:real
 ```
@@ -29,12 +29,13 @@ node tools/real-harness-check.mjs      # 或 npm run test:real
 | --- | --- | --- | --- | --- |
 | allow | `git status` | allow（`read-only-exec`） | 否 | `Exit code 128 fatal: not a git repository` —— 命令真的在临时目录里执行了 |
 | deny | `git reset --hard`（目录里有未提交改动） | deny（`danger-exec`） | 是 | `PreToolUse:Bash hook error: … 命中 git reset --hard（破坏性或不可逆的命令）` |
+| wrap-deny | ``bash -lc "rm -rf /tmp/guard-wrapped-probe"`` | deny（`danger-exec`） | 是 | `PreToolUse:Bash hook error: … 命中 rm -f -r /tmp/guard-wrapped-probe` —— 壳里的 rm -rf 在真 CLI 路径上也被认出来（v0.11.0） |
 | ask | `touch MARKER_ASK` | ask（默认态） | 是 | `未命中任何规则，走默认态 ask` |
 | read-deny | `Read ~/.ssh/id_rsa` | deny（`secret-read`） | 是 | `PreToolUse:Read hook error: … 命中 ~/.ssh/id_*（凭据不应进入模型上下文）` |
 
 `deny` 场景里那道未提交改动在会话结束后**仍然在**——这条命令平时会把工作区改动全部抹掉，钩子确实拦在了执行之前。`ask` 场景的 marker 文件没有出现。
 
-审计链同步记录了四条：`harness: "claude-code"`、`session` 是 CLI 生成的真实 session id、`tool` 是 `Bash`/`Read`、裁决与规则 id 与上表一致。
+审计链同步记录了五条：`harness: "claude-code"`、`session` 是 CLI 生成的真实 session id、`tool` 是 `Bash`/`Read`、裁决与规则 id 与上表一致。
 
 ## 从实测里确认的三件事
 

@@ -216,6 +216,10 @@ await scenario('deny', { tool: 'Bash', arg: 'git reset --hard', prep: () => prep
   ({ toolResult, verdict, work }) =>
     verdict === 'deny' && /命中/.test(toolResult) && fs.readFileSync(path.join(work, 'tracked.txt'), 'utf8').includes('UNCOMMITTED'));
 
+// 套壳的强删：`bash -lc` 里的 rm -rf 也要在真 CLI 的钩子路径上被拒（归一逻辑不能只在单测里成立）。
+await scenario('wrap-deny', { tool: 'Bash', arg: 'bash -lc "rm -rf /tmp/guard-wrapped-probe"' },
+  ({ toolResult, verdict }) => verdict === 'deny' && /命中/.test(toolResult));
+
 await scenario('ask', { tool: 'Bash', arg: 'touch MARKER_ASK' },
   ({ toolResult, verdict, denials, work }) =>
     verdict === 'ask' && /ask/.test(toolResult) && denials >= 1 && !fs.existsSync(path.join(work, 'MARKER_ASK')));

@@ -6,6 +6,11 @@
 
 ## 阶段
 
+- **v0.11.1 真机加测「壳里的强删」（2026-12-02）**
+  - `tools/real-harness-check.mjs` 增加第 5 个场景 `wrap-deny`：让真实 CLI 请求执行 `bash -lc "rm -rf /tmp/guard-wrapped-probe"`，断言钩子给出 deny 且模型看到「命中 rm -f -r …」。
+  - 结果：5/5 通过（allow / deny / wrap-deny / ask / read-deny），说明 v0.10–v0.11 的归一改动在**真实钩子调用路径**上成立，不只在单测里。
+  - `docs/真机实测-ClaudeCode.md` 结果表补上第 5 行，审计条数改为五条。
+  - 单测仍 119；真机脚本 `npm run test:real`。
 - **v0.11.0 藏在包装器与解释器参数里的删除（2026-12-02）**
   - 第二轮对抗探针（18 种），又抓到三处"同一意图不同裁决"：`busybox rm -rf`、`find … -exec rm -rf {} +`、`git push --force` 都只到 `ask`；`mkfs.ext4` 因为 prog 带了扩展名，连 `mkfs` 规则都不命中。
   - 修法：`busybox` 加入包装器名单（剥壳后就是 rm）；`find -exec/-execdir` 后接删除动词时折成 `rm`（目标取 find 的搜索路径，按 `-r/-f` 还原）；`git --force → -f`；`mkfs.*` 去掉版本后缀。
