@@ -6,7 +6,7 @@
 
 ## 0. 五分钟上手（给第一次用的人）
 
-装、配、看三步。两条装法，命令只差一个前缀：仓库里用 `npm run …`，装成包之后用 `agent-guard …`（npm 尚未发布，先用 tarball 或 GitHub 直装）。不满意都有一条撤销命令。
+装、配、看三步。两条装法，命令只差一个前缀：仓库里用 `npm run …`，装成包之后用 `agent-guard …`（npm 包名是 gent-guard-cli：gent-guard 已被另一个项目占用）。不满意都有一条撤销命令。
 
 **第一步 · 装（一条命令，改什么都先说清楚）**
 
@@ -16,10 +16,13 @@ npm run setup --dry-run   # 先看它打算改什么，不落盘
 npm run setup             # 真装
 
 # B. 装成包（没发布 npm 之前的两种来源）
-npm i -g github:xyykmkefke/agent-guard   # 或 npm i -g ./agent-guard-0.12.3.tgz
+npm i -g agent-guard-cli   # npm 上 agent-guard 这个名字属于另一个项目（LLM 成本保护），所以本包名是 agent-guard-cli
+# 或者不走 npm：npm i -g github:xyykmkefke/agent-guard
 agent-guard setup --dry-run
 agent-guard setup
 ```
+
+装完包名与命令名的关系只有一个：包叫 `agent-guard-cli`，装进来的两个命令还是 `agent-guard` 和 `guard`。
 
 它只做三件事：检查 Node 版本（<20 直接退出，不改任何文件）；把默认策略写到 `~/.guard/guard.policy`（**已存在就不动**，`--force` 才覆盖）；把一条 `PreToolUse` 钩子合并进 `~/.claude/settings.json`——写前备份成 `settings.json.bak-<时间戳>`，重复跑结果不变，你自己已有的钩子一个不动。
 
@@ -74,6 +77,8 @@ npm run setup -- --force   # 想重置默认策略
 - 全程写 JSONL 审计链，任何一条被改都能被发现（`verify`）。
 
 ## 2. 状态
+
+**进行中 · v0.13.3 发布准备撞上包名被占，改名 `agent-guard-cli`**（2026-12-03）：真要发布时先查了名字——`agent-guard` 在 npm 官方源上已经属于另一个项目（1.2.2，做 LLM 成本保护的 AgentGuard Team），发不过去。包名改为 `agent-guard-cli`（官方源确认可用），版本 0.13.2 → 0.13.3；**两个命令名不变**（`agent-guard` / `guard`），文档里的用法一个字不用改，只有 `npm i -g` 那一处换成新包名。另外本机 npm 默认源是只读镜像 `registry.npmmirror.com`，发布要显式 `--registry https://registry.npmjs.org`。
 
 **进行中 · v0.13.1 仓库内的日常读写不再天天弹框**（2026-12-03）：Linux 上接真 `claude` 跑 headless 会话时发现，装完护栏后仓库里 `cat README.md`、`printf hi > notes.txt` 全都落默认 ask——因为 allow 类路径规则**根本不参与 exec 裁决**，而 `outside-repo-write` 的 `**` 又会接住每一个路径。这不是安全加强，是把人往「把护栏关掉」推。现在 allow 参与，但只放「整件事都在范围内」的命令：方向要对（`repo-read` 不背书写命令）、每个路径都在规则里（`mv 仓库内/a /etc/b` 仍 ask）、命令行没有远端地址（`curl -o repo/x` 仍 ask）、解析出的原始 token 是干净路径（`node -e "…"` / `eval "…"` 这类整段脚本当参数的不给 allow）、且如果有 deny/ask 命令规则命中又被 `except_paths` 摘掉（工作区内的 `rm -rf`），allow 不能接住它。顺带修了重定向目标解析：`> notes.txt`（裸相对名）与 `>notes.txt`（没空格）以前在内核里根本不算路径，命令一个路径都没有、归因空白。`npm test` 133 项全过（Linux 上 134 项、0 跳过），对抗语料 31/31 仍全部被拦或挂起。真机复核用的是 Linux 上真 `claude` 2.1.334 的 headless `-p`（模型层 mock）：`cat README.md` → allow/repo-read、`printf hi2 > inside2.txt` → allow/repo-write（文件真写进去）、工作区内 `rm -rf build` → ask、`rm -rf /tmp/pwned-target` → deny、`curl https://…` → ask（理由带域名）、`Write ~/Desktop-note.md` → ask/outside-repo-write；体检顺带补了第 10 条探针「工作区外写文件要经过人」——allow 参与 exec 之后，原来的探针都被更具体的 deny 先接住，`outside-repo-write` 从没命中过，doctor 会把它误报成「该拦却从没拦过」，等于每台机器亮一条假警告。
 

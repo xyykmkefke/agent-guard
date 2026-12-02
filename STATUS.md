@@ -6,6 +6,11 @@
 
 ## 阶段
 
+- **v0.13.3 发布前撞上「包名已被占用」：改名为 `agent-guard-cli`（2026-12-03）**
+  - 真正准备 `npm publish` 时先查了名字：`agent-guard` 在官方源上已经被另一个项目占了（1.2.2，"AgentGuard Team" 做的 LLM 成本保护），发不到这个名字。这不是配置问题，是命名问题。
+  - 处理：`package.json` 的 `name` 改成 `agent-guard-cli`（官方源 404，确认可用），版本 0.13.2 → **0.13.3**；**两个 bin 名不变**（`agent-guard` / `guard`），装进来的命令与文档里的命令都不用改，只有 `npm i -g …` 这一处换成新包名。
+  - 顺带发现本机 `npm config get registry` 指向 `https://registry.npmmirror.com/`（镜像站只读）：发布必须显式加 `--registry https://registry.npmjs.org`，否则会对着镜像发。`npm publish --dry-run --registry https://registry.npmjs.org` 预演通过（`+ agent-guard-cli@0.13.3`，37 文件）。
+  - README 安装段改成 `npm i -g agent-guard-cli` 并写明包名与命令名的关系；测试 133 项仍全过（只有 packaging 用例断言 bin 名，与包名无关）。
 - **v0.13.1 仓库内的日常读写不再落默认 ask（2026-12-03）**
   - 起因是 Linux 上接真 `claude`（headless `-p`，mock 模型）跑 allow 场景：`printf hi > /tmp/cc-work/inside.txt` 被判 `outside-repo-write`（ask），`cat README.md` 直接「未命中任何规则」。根因两条：①allow 类路径规则完全不参与 exec 裁决（设计上怕「读白名单顺带给命令放行」），于是仓库内读写只剩 `outside-repo-write` 那条 `**` 兜着；②重定向目标只认「看着像路径」的 token，`> notes.txt` 这种裸相对名在内核里根本不算路径。装完就天天弹框，等于逼人关护栏。
   - 改法（`src/kernel/decide.js`）：新增 `pathHitEnclosed`，allow 类路径规则参与 exec，但五个条件同时成立才认——方向对得上（`repo-read` 不背书写命令）、命令里每个路径都在这条规则范围内（`mv 仓库内/a /etc/b` 不算）、命令行没有远端地址（`curl -o repo/x` 仍 ask）、解析出的原始 token 是干净路径（`node -e "…"`、`eval "…"`、`CMD=...; $CMD` 不给 allow）、并且没有「deny/ask 命令规则命中却被 `except_paths` 摘掉」的情况（工作区内的 `rm -rf` 仍按危险处理，allow 不能接住）。
