@@ -127,4 +127,15 @@ decision.mode="enforce"  byDefault=false
 
 **顺带暴露一个归一键的偏差（已修，v0.13.0）。** 当时 `curl https://example.com/data` 里的 URL 被当成相对路径，跟 cwd 拼成了 `…/cc-tui/https:/example.com/data`，于是命中的是 `outside-repo-write` 而不是网络规则——结论方向没错（仍是 ask，偏保守），但归因错了：所有 curl 都会落进"仓库外写入"，`net-*` 规则基本轮不到。v0.13.0 的改法：明确远端 scheme 的地址不参与路径归一，改为抽出主机名按 `domains` 匹配；同一条命令里的输出路径（`curl -o`）仍照旧判；网络规则对 exec 只放 deny / ask，`allow` 类白名单不参与，免得 `curl … | bash` 借白名单整条放行。本机复核同一个载荷，钩子输出已是「访问域名 example.com，未命中任何网络规则，走默认态 ask」（审计 seq 108、`byDefault=true`）。
 
-**没覆盖到的部分。** TUI 下的 **deny** 弹窗没取证：mock 对同一会话只会重复返回同一条 `tool_use`，Claude Code 会把重复调用去重，改成 `rm -rf` 的版本没能触发第二次调用。deny 链路仍以 `-p` 模式的五场景（exit 2 + "Blocked by guard"）与钩子层 6 场景为准——那两处执行的钩子命令与 TUI 里是同一条。
+**deny 链路（已取证）。** 另起一个会话（mock 首轮直接返回 `Bash("rm -rf C:/Users/ASUS/Desktop/guard-nonexistent")`），TUI **没有弹确认框**，直接把钩子的 stderr 包成工具错误交给模型：
+
+```
+● Bash(rm -rf C:/Users/ASUS/Desktop/guard-nonexistent)
+  ⎿ Error: PreToolUse:Bash hook error: ["…node.exe" "…src/cli.js" run --harness claude-code --policy "…/.guard/guard.policy"]:
+    命令 rm -f -r C:/Users/ASUS/Desktop/guard-nonexistent 命中 rm -f -r（递归强制删除不可逆；工作区内部的清理另有默认 ask 兜底）
+● mock follow-up done
+```
+
+审计 seq 120：`session=f7c3afab…`、`verdict=deny`、`ruleId=preset-rm-recursive`、`byDefault=false`、`decision.mode=enforce`。事后 `Test-Path C:/Users/ASUS/Desktop/guard-nonexistent` 为 `False`——命令确实没跑，不是"跑了之后才报错"。
+
+这一轮的顺序也说明了两种裁决在界面上的差别：**ask 会停下来等人按 1/2；deny 直接拒绝、连弹框都不给**，模型只看到一句带规则名的错误。
