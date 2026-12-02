@@ -132,7 +132,7 @@ test('status 接口报策略大小、审计条数与路径', async () => {
   });
 });
 
-test('doctor 接口：只读、要 token、返回分节结论与 9 条防护探针', async () => {
+test('doctor 接口：只读、要 token、返回分节结论与 10 条防护探针', async () => {
   await withServer(async ({ url, policyPath }) => {
     const denied = await fetch(`${url}/api/doctor`);
     assert.equal(denied.status, 401);
@@ -147,7 +147,7 @@ test('doctor 接口：只读、要 token、返回分节结论与 9 条防护探�
     const sections = new Map(body.sections.map((section) => [section.name, section.items]));
     assert.ok(sections.get('策略'), '应有策略分节');
     assert.ok(sections.get('钩子'), '应有钩子分节');
-    assert.equal(sections.get('防护').length, 9, '九条防护探针');
+    assert.equal(sections.get('防护').length, 10, '十条防护探针');
     for (const item of sections.get('防护')) {
       assert.ok(item.title && item.detail, '每条探针都要能解释实际裁决');
       assert.ok(!('policy' in item) && !('text' in item), '接口不该把策略正文和内核对象塞回页面');
@@ -172,5 +172,6 @@ test('writePolicy 与 countLines：无文件时不留备份，有文件时备份
   assert.equal(countLines(file), 2, '只数非空行');
   assert.equal(countLines(path.join(dir, 'missing.jsonl')), 0);
 });
+
 
 

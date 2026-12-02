@@ -43,7 +43,7 @@ agent-guard editor    # 装成包之后
 **第三步 · 看（装完怎么确认真的生效）**
 
 ```bash
-npm run doctor                       # 一条命令体检：策略/钩子/九条防护探针/审计链，只读
+npm run doctor                       # 一条命令体检：策略/钩子/十条防护探针/审计链，只读
 npm run setup:status                 # 钩子装了没、策略在哪、审计已有几条
 npm run guard -- check               # 用历史调用回放：会拦多少、疑似误拦多少
 npm run guard -- run --harness claude-code < evt.json   # 拿一条真实事件看裁决与退出码
@@ -231,6 +231,7 @@ npm run build:editor     # ② 重新生成 dist/guard-editor.html（已入库�
 ## 7. 日期
 
 创建 2026-12-01，最后更新 2026-12-02。
+
 
 
 

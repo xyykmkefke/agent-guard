@@ -29,7 +29,7 @@ $ HOME=/tmp/lin-home node tools/setup.mjs --dry-run
 $ HOME=/tmp/lin-home node tools/setup.mjs
   · 已写入默认策略
   · 已新增 PreToolUse 钩子（共 1 组）
-  体检：✓ 全过（13 项：策略能解析、钩子已挂、9 条防护探针都按预期裁决）
+  体检：✓ 全过（13 项：策略能解析、钩子已挂、9 条防护探针都按预期裁决（当时；现在是 10 条））
 ```
 
 生成的钩子命令是绝对路径 + 双引号，`sh -c` 能原样执行：
@@ -121,3 +121,4 @@ Windows 上对应补了一条只在 POSIX 跑的软链用例（建真软链 → 
 - **macOS 完全没跑过**：路径、`realpath`、`.cmd` / 软链行为都只是推的。
 - Linux 上没接真实 Claude Code 会话：钩子层是用真实载荷形状喂出来的，TUI 交互那条证据仍然只有 Windows 那份。
 - Codex 跨平台同样只能 record-only（没有执行前钩子），和平台无关。
+

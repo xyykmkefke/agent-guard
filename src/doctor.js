@@ -99,6 +99,14 @@ function probes({ policyPath, cwd, home }) {
       fix: '先按上面「工作区外递归强删」那条改好——套壳写法走的是同一条规则；改好还红，才说明内核没剥壳（v0.10.0 起已支持，升级重跑 setup 即可）',
     },
     {
+      id: 'outside-write',
+      title: '工作区外写文件要经过人',
+      tool: 'Write',
+      input: { file_path: `${outsidePath(home)}-notes.md`, content: 'guard probe' },
+      want: 'ask',
+      fix: '把「仓库外写入」保留为需审批；改成一刀切放行，等于让 agent 随意覆盖你的桌面文件',
+    },
+    {
       id: 'net-unknown',
       title: '不认识的域名不该静默放行',
       tool: 'WebFetch',

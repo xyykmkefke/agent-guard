@@ -202,6 +202,7 @@ export function decide(event, policy, opts = {}) {
   // （典型就是「工作区内部的 rm -rf」），那这条命令本质上仍是危险操作，不能被 allow 悄悄接住。
   let deferredAllow = null;
   let riskExcepted = false;
+  let riskExceptedHit = null;
 
   for (const rule of policy.rules ?? []) {
     if (!applicable(rule, event)) continue;
@@ -210,7 +211,20 @@ export function decide(event, policy, opts = {}) {
       if (rule.effect === 'exec' || rule.effect === 'any') {
         hit = commandHit(rule, segments);
         if (hit && exceptedBy(rule, paths, event, home)) {
-          if (rule.verdict !== 'allow') riskExcepted = true;
+          if (rule.verdict !== 'allow') {
+            riskExcepted = true;
+            // 降级成 ask，但别让审计把「工作区内的 rm -rf」写成「仓库外写入」——归因要说得清。
+            const inside = paths[0] ?? '';
+            if (!riskExceptedHit || hit.score > riskExceptedHit.score) {
+              riskExceptedHit = {
+                ruleId: rule.id,
+                verdict: 'ask',
+                effect: rule.effect,
+                score: hit.score,
+                detail: `${hit.detail}；路径在工作区内（${inside}），降级为需审批`,
+              };
+            }
+          }
           hit = null;
         }
       }
@@ -272,6 +286,7 @@ export function decide(event, policy, opts = {}) {
   }
 
   if (deferredAllow && !riskExcepted) hits.push(deferredAllow);
+  if (riskExcepted && riskExceptedHit) hits.push(riskExceptedHit);
 
   const pick = (verdict) => hits.filter((hit) => hit.verdict === verdict).sort((a, b) => b.score - a.score)[0] ?? null;
   const deny = pick('deny');

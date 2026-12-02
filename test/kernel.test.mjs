@@ -46,7 +46,9 @@ test('G1：同义命令的裁决也一致（都被 danger-exec 拦）', () => {
 test('except_paths：工作区内的重删不算危险命令，工作区外（含 Windows 盘符）照拦', () => {
   const inside = run('Bash', { command: 'rm -rf build' });
   assert.equal(inside.verdict.verdict, 'ask', '项目内清理降级为确认，不静默放行');
-  assert.notEqual(inside.verdict.ruleId, 'danger-exec', 'except_paths 生效后不该再由 danger-exec 拦');
+  // 归因要说得清：是这条危险规则被「工作区内」降级了，而不是含混地记成「仓库外写入」。
+  assert.equal(inside.verdict.ruleId, 'danger-exec', 'except_paths 生效后仍应署名是哪条危险规则');
+  assert.match(inside.verdict.reason, /降级/, '理由里要写清「工作区内降级为需审批」');
 
   const dot = run('Bash', { command: 'rm -rf .' });
   assert.equal(dot.verdict.verdict, 'ask', '项目根自身仍算工作区内');
