@@ -52,5 +52,10 @@
     async doctor() {
       return toJson(await fetch('/api/doctor', { headers, cache: 'no-store' }));
     },
+
+    // 真钩子自测：同样只读，但会起 8 个子进程（settings.json 里那条命令本身）。
+    async selftest() {
+      return toJson(await fetch('/api/selftest', { method: 'POST', headers, cache: 'no-store' }));
+    },
   };
 })();

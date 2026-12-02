@@ -55,7 +55,7 @@ npm run guard -- run --harness claude-code < evt.json   # 拿一条真实事件�
 
 装成包之后把前缀换掉即可：`agent-guard doctor` / `agent-guard selftest` / `agent-guard setup --status` / `agent-guard check` / `agent-guard run …`。
 
-`doctor` 问的是**内核**，`selftest` 问的是**装进去的那条钩子命令**。两者互补：doctor 全绿只能证明策略与内核没问题；settings.json 里路径过期、引号拼错、脚本没被执行这三类事故，只有 `selftest` 抓得出来——它按 Claude Code 的 PreToolUse 协议起子进程、灌真实形状的载荷，核对退出码与 `permissionDecision`，顺带确认这几条调用都接进了审计链。退出码 0 全对 / 1 有不符 / 2 钩子没装。
+`doctor` 问的是**内核**，`selftest` 问的是**装进去的那条钩子命令**。两者互补：doctor 全绿只能证明策略与内核没问题；settings.json 里路径过期、引号拼错、脚本没被执行这三类事故，只有 `selftest` 抓得出来——它按 Claude Code 的 PreToolUse 协议起子进程、灌真实形状的载荷，核对退出码与 `permissionDecision`，顺带确认这几条调用都接进了审计链。退出码 0 全对 / 1 有不符 / 2 钩子没装。编辑器的体检格里也有同一个入口：按钮「跑一次真钩子自测」（需要 `agent-guard editor` 起的本地服务）。
 
 `doctor` 是这一版最该先跑的一条：它不读规则文本猜，而是拿探针真问内核，所以"规则写了但被更具体的规则挡住"这种问题也会暴露。退出码 0 全过 / 1 有警告 / 2 有缺口，可以直接接 CI；页面上也有同一份结论（顶部「体检」面板）。
 
@@ -80,6 +80,8 @@ npm run setup -- --force   # 想重置默认策略
 - 全程写 JSONL 审计链，任何一条被改都能被发现（`verify`）。
 
 ## 2. 状态
+
+**进行中 · v0.13.5 自测进了编辑器：页面上就能点出「哪条没拦」**（2026-12-03）：体检那一格里除了「跑一次体检」（问内核），多了「跑一次真钩子自测」——由 `agent-guard editor` 起的本地服务执行 `POST /api/selftest`（要 token、只读），页面把 8 个场景逐行列出期望/实际/退出码与理由，并显示这次写进去的审计链是否完整。文件直开（无服务）时按钮会提示先起服务，不静默失败。截图核对：两处入口、8 行结果、红行精确指到「改自己的钩子配置 期望 deny 实际 ask」，控制台零报错。
 
 **进行中 · v0.13.4 `guard selftest` 验的是真钩子**（2026-12-03）：`doctor` 的十条探针问的是内核，绕过了 settings.json、命令行拼装、进程启动与输出协议——路径过期、引号拼错、脚本没被执行这三类事故它照样全绿。`guard selftest` 补上这条：从你的 `settings.json` 里挑出那条真钩子命令，按 PreToolUse 协议起子进程灌 8 个真实形状的载荷（仓库内读/写、工作区内清理、工作区外强删、工作区外写文件、未知域名出网、读凭据变量、改自己的钩子配置），核对退出码与 `permissionDecision`，顺带复算写进去的审计链。只读、`--json`、`--keep`；退出码 0 全对 / 1 有不符 / 2 钩子没装。测试 134 → **137**（Windows，1 条 POSIX 用例 skip）/ Linux 138，含一条「假钩子一律 allow 时必须红」的反向用例。
 

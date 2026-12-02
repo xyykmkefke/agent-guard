@@ -15,6 +15,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parsePolicy } from '../src/policy/parse.js';
 import { runDoctor } from '../src/doctor.js';
+import { runSelftest } from '../src/selftest.js';
 import { isDirectRun } from '../src/util/is-main.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -71,7 +72,7 @@ function readJsonBody(req) {
   });
 }
 
-export function createServer({ policyPath = DEFAULT_POLICY, auditPath = DEFAULT_AUDIT, htmlPath = DEFAULT_HTML, bridgePath = DEFAULT_BRIDGE, token = crypto.randomBytes(16).toString('hex') } = {}) {
+export function createServer({ policyPath = DEFAULT_POLICY, auditPath = DEFAULT_AUDIT, htmlPath = DEFAULT_HTML, bridgePath = DEFAULT_BRIDGE, token = crypto.randomBytes(16).toString('hex'), settingsPath = path.join(os.homedir(), '.claude', 'settings.json') } = {}) {
   if (!fs.existsSync(htmlPath)) {
     throw new Error(`找不到编辑器产物 ${htmlPath}；先运行 npm run build:editor`);
   }
@@ -159,6 +160,12 @@ export function createServer({ policyPath = DEFAULT_POLICY, auditPath = DEFAULT_
           })),
           fixes: report.fixes.map((item) => ({ level: item.level, title: item.title, fix: item.fix, action: item.action ?? null })),
         });
+      }
+
+      // 真钩子自测：问 settings.json 里那条命令，起子进程灌 8 个载荷。只读，不碰策略。
+      if (req.method === 'POST' && url.pathname === '/api/selftest') {
+        const report = runSelftest({ settingsPath, logPath: auditPath, keep: false });
+        return json(res, 200, { ok: true, report });
       }
 
       return json(res, 404, { ok: false, error: `没有这个接口：${req.method} ${url.pathname}` });

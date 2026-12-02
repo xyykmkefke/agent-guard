@@ -6,6 +6,11 @@
 
 ## 阶段
 
+- **v0.13.5 自测进编辑器：页面上点一下就能看出「哪条没拦」（2026-12-03）**
+  - `guard selftest` 只有命令行，普通用户不会为了自查去记子命令。给体检那一格加第二个按钮「跑一次真钩子自测」：前端调 `Bridge.selftest()` → 本地服务 `POST /api/selftest`（同一条 token 鉴权、只读）→ 服务端跑 `runSelftest` 并把结构化报告回给页面。
+  - 页面把 8 个场景逐行渲染：标题、期望、实际、退出码、理由原文（截 160 字），失败行标红；末尾单列审计链是否完整。文件直开（没有 Bridge）时按钮明确提示「需要本地服务」，不静默失败。
+  - 验收：`test/editor-server.test.mjs` 新增一条（无 token 401、带 token 返回 8 行全 ok、审计链完整、策略文件字节不变），全套 **138 通过**；截图核对（`guard-selftest-ui.png`）：两个入口按钮、8 行结果、红行「改自己的钩子配置 期望 deny 实际 ask」，控制台零报错。
+  - 版本 0.13.4 → 0.13.5。
 - **v0.13.4 `guard selftest`：自查从「内核说得对」推进到「装进去的那条钩子命令真的在拦」（2026-12-03）**
   - 缺口：`doctor` 的十条探针直接调内核，绕过了 settings.json、命令行拼装、进程启动、stdout/stderr 协议。于是「路径过期、引号拼错、脚本没被执行」这三类真实事故，体检照样全绿——和 v0.13.1 发布前 Linux 上 `guard --version` 静默失效同源。
   - 新增 `src/selftest.js` + `guard selftest`（`agent-guard selftest` 走同一入口，`npm run selftest`）：从 `~/.claude/settings.json` 里挑出本项目那条 `run --harness claude-code` 命令，按 PreToolUse 协议起子进程、灌 8 个真实形状的载荷（仓库内读/写、工作区内清理、工作区外强删、工作区外写文件、未知域名出网、读凭据变量、改自己的钩子配置），核对退出码与 `permissionDecision`，并复算这次写进去的审计链。

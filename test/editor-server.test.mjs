@@ -29,10 +29,10 @@ function tmpFile(name, content) {
   return file;
 }
 
-async function withServer(run) {
+async function withServer(run, extra = {}) {
   const policyPath = tmpFile('guard.policy', samplePolicy);
   const auditPath = path.join(path.dirname(policyPath), 'audit.jsonl');
-  const app = createServer({ policyPath, auditPath, htmlPath, token: 'test-token' });
+  const app = createServer({ policyPath, auditPath, htmlPath, token: 'test-token', ...extra });
   const { url } = await app.listen(0);
   try {
     await run({ app, url: url.replace(/\/$/, ''), policyPath, auditPath });
@@ -157,6 +157,32 @@ test('doctor 接口：只读、要 token、返回分节结论与 10 条防护探
     }
     assert.equal(fs.readFileSync(policyPath, 'utf8'), before, '体检必须只读');
   });
+});
+
+test('selftest 接口：要 token、真起 settings.json 里那条钩子命令、返回 8 行', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-st-'));
+  const settingsPath = path.join(dir, 'settings.json');
+  await withServer(async ({ url, policyPath }) => {
+    const command = `"${process.execPath}" "${path.join(root, 'src', 'cli.js')}" run --harness claude-code --policy "${policyPath}"`;
+    fs.writeFileSync(settingsPath, JSON.stringify({
+      hooks: { PreToolUse: [{ matcher: 'Bash|Write', hooks: [{ type: 'command', command }] }] },
+    }, null, 2), 'utf8');
+
+    const denied = await fetch(`${url}/api/selftest`, { method: 'POST' });
+    assert.equal(denied.status, 401);
+
+    const policyBefore = fs.readFileSync(policyPath, 'utf8');
+    const response = await fetch(`${url}/api/selftest`, { method: 'POST', headers: { 'x-guard-token': 'test-token' } });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.ok, true);
+    const report = body.report;
+    assert.equal(report.code, 0);
+    assert.equal(report.results.length, 8);
+    for (const row of report.results) assert.equal(row.ok, true, `${row.title} 实际 ${row.actual}`);
+    assert.equal(report.audit.chainOk, true, '自测写进去的审计也要接得上链');
+    assert.equal(fs.readFileSync(policyPath, 'utf8'), policyBefore, '自测必须只读');
+  }, { settingsPath });
 });
 
 test('writePolicy 与 countLines：无文件时不留备份，有文件时备份可读', () => {

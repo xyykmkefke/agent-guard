@@ -450,9 +450,13 @@
       <p class="matrix-lede" style="margin-top:8px">它不读规则文本猜结论，而是拿十个探针真问一次内核：读私钥、写凭据目录、改自己的策略、摘掉钩子配置、工作区外强删、套了壳的强删、工作区内清理、工作区外写文件、未知域名、<span style="font-family:var(--mono)">printenv</span> 读凭据。只读，不会改你的策略文件。</p>
       <div class="matrix-actions">
         <button id="btn-doctor" class="primary">跑一次体检</button>
+        <button id="btn-selftest">跑一次真钩子自测</button>
         <span id="doctor-status"></span>
       </div>
       <div id="doctor-body" class="doctor-body"></div>
+      <p class="matrix-lede" style="margin-top:10px">下面这条不读内核，直接拿你 <span style="font-family:var(--mono)">~/.claude/settings.json</span> 里那条钩子命令起子进程，按 Claude Code 的 PreToolUse 协议灌 8 个载荷——路径过期、引号拼错、脚本没被执行，只有它能抓出来。</p>
+      <div id="selftest-summary" class="matrix-lede" style="font-weight:600"></div>
+      <div id="selftest-body" class="doctor-body"></div>
     </details>
     <div class="pane-head">
       <h2>目录权限矩阵</h2>
@@ -1360,11 +1364,13 @@ $('custom-list').addEventListener('click', (event) => {
   if (cell) cycleCustom(cell.dataset.custom);
 });
 $('btn-doctor').addEventListener('click', () => runDoctorCheck());
+$('btn-selftest').addEventListener('click', () => runSelftestCheck());
 
 // ---------- 体检（服务模式下才有；只读） ----------
 const DOCTOR_MARK = { ok: '✓', warn: '⚠', fail: '✗' };
 const DOCTOR_WORD = { ok: '全部通过', warn: '有警告', fail: '有缺口' };
 let doctorRunning = false;
+let selftestRunning = false;
 
 async function runDoctorCheck() {
   const status = $('doctor-status');
@@ -1387,6 +1393,63 @@ async function runDoctorCheck() {
   } finally {
     doctorRunning = false;
   }
+}
+
+async function runSelftestCheck() {
+  const status = $('doctor-status');
+  const summary = $('selftest-summary');
+  if (!Bridge) {
+    status.textContent = '自测需要本地服务：在项目目录跑 npm run editor，从这里打开页面';
+    status.dataset.tone = 'fail';
+    return;
+  }
+  if (selftestRunning) return;
+  selftestRunning = true;
+  status.textContent = '正在起 8 个子进程…';
+  status.dataset.tone = '';
+  summary.textContent = '';
+  $('selftest-body').innerHTML = '';
+  try {
+    const data = await Bridge.selftest();
+    renderSelftest(data.report);
+    status.textContent = '刚跑完';
+  } catch (error) {
+    status.textContent = `自测失败：${error.message}`;
+    status.dataset.tone = 'fail';
+  } finally {
+    selftestRunning = false;
+  }
+}
+
+function renderSelftest(report) {
+  const summary = $('selftest-summary');
+  const body = $('selftest-body');
+  if (!report || report.error) {
+    summary.textContent = `✗ 自测跑不起来：${report?.error ?? '没有报告'}`;
+    summary.style.color = 'var(--deny)';
+    if (report?.hint) body.innerHTML = `<div class="doctor-fix">→ ${escapeHtml(report.hint)}</div>`;
+    return;
+  }
+  const bad = report.results.filter((row) => !row.ok).length;
+  summary.textContent = `${bad === 0 ? '✓' : '✗'} 真钩子自测：${report.results.length} 个场景，${bad === 0 ? '全部符合预期' : `${bad} 个不符`}（退出码 ${report.code}）`;
+  summary.style.color = bad === 0 ? 'var(--allow)' : 'var(--deny)';
+  const rows = [];
+  for (const row of report.results) {
+    rows.push(`<div class="doctor-item" data-level="${row.ok ? 'ok' : 'fail'}">
+      <span class="doctor-mark">${row.ok ? '✓' : '✗'}</span>
+      <div>
+        <div class="doctor-title">${escapeHtml(row.title)}：期望 ${escapeHtml(row.want.join(' / '))}，实际 ${escapeHtml(row.actual)}（退出码 ${row.exitCode}）</div>
+        <div class="doctor-detail">${escapeHtml((row.reason || '').slice(0, 160))}</div>
+      </div>
+    </div>`);
+  }
+  if (report.audit) {
+    rows.push(`<div class="doctor-group">审计</div><div class="doctor-item" data-level="${report.audit.chainOk === false ? 'fail' : 'ok'}">
+      <span class="doctor-mark">${report.audit.chainOk === false ? '✗' : '✓'}</span>
+      <div><div class="doctor-title">${report.audit.count} 条 · ${report.audit.chainOk === false ? '链不完整' : '链完整'}</div>
+      <div class="doctor-detail">${escapeHtml(report.audit.path)}</div></div></div>`);
+  }
+  body.innerHTML = rows.join('');
 }
 
 function renderDoctor(data) {  const summary = $('doctor-summary');
