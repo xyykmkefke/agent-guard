@@ -33,6 +33,7 @@
     "guard": "node src/cli.js",
     "test:real": "node tools/real-harness-check.mjs",
     "test:hook": "node tools/hook-check.mjs",
+    "test:evasion": "node tools/evasion-probe.mjs",
     "doctor": "node src/cli.js doctor"
   },
   "keywords": [

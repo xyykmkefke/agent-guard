@@ -91,6 +91,7 @@ npm run setup -- --force   # 想重置默认策略
 npm test                 # 125 项：内核 / 解析器 / 审计链（含锚点与并发）/ 审批队列 / 适配器 / 编辑器 / 本地服务 / 预设 / 打包 / CLI 端到端
 npm run test:real        # 真机：真实 Claude Code CLI + 本地 mock 模型，跑 allow/deny/wrap-deny/ask/read-deny 五场景（无 CLI 时自动跳过）
 npm run test:hook        # 钩子层：直接按 PreToolUse 协议喂 6 条载荷，核对退出码/命中规则/审计（覆盖 env 展开与读/写方向）
+npm run test:evasion     # 对抗语料：31 条「人会怎么绕」的写法（套壳/换程序/解释器/base64/变量拼接/凭据/外网），逐条看是否被拦或挂起
 npm run doctor           # 体检：策略能否解析、钩子挂没挂、关键防护是否真生效、审计链完不完整（只读）
 npm run demo             # 观察 → 回放 → 审计链复算 → 同义命令一致，全程不写主目录
 npm run editor           # 起本地编辑器服务（读写真实 ~/.guard/guard.policy）
