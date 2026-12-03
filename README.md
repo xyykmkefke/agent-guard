@@ -19,7 +19,7 @@ npm run setup             # 真装
 npm i -g github:xyykmkefke/agent-guard        # 直接从 GitHub 装，走 master
 # 或钉到具体版本（发布页附件）：
 # npm i -g https://github.com/xyykmkefke/agent-guard/releases/download/v0.13.6/agent-guard-cli-0.13.6.tgz
-# npm 公共包还没发（包名 agent-guard-cli；没 npm 账号也能用上面两种，账号就绪后再加一条 npm i -g agent-guard-cli）
+# 不走 npm registry：npm 自 2025 起发布强制 2FA，本项目不为此维护账号，所以不打算发公共包（别去试 npm i -g agent-guard-cli，会 404）
 agent-guard setup --dry-run
 agent-guard setup
 ```

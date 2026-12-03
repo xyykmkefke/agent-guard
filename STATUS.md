@@ -6,6 +6,10 @@
 
 ## 阶段
 
+- **npm 渠道定为不做（2026-12-03）**
+  - 已注册账号 `xyykmkefke` 并用 `npm login --auth-type=web` 登录成功（`npm whoami` 通过），但 `npm publish` 被拦：`403 Two-factor authentication or granular access token with bypass 2fa enabled is required to publish packages`。npm 2025 起发布强制 2FA，而创建「bypass 2FA」的 granular token 又必须先开 2FA。
+  - 结论：不为发布额外维护 2FA/令牌，npm 公共包不做；README 的安装段去掉 npm 渠道并注明「别试 `npm i -g agent-guard-cli`，会 404」。账号保留（占位用），未写入任何 token。
+  - 风险登记：`agent-guard-cli` 名字仍空着，若被人占走，本包装不冲突（GitHub 来源），但名字不可再用。
 - **仓库转公开 + 首个 GitHub Release（2026-12-03）**
   - 动机：没有 npm 账号，`npm publish` 这条路走不通；私有仓库的 Release 链接又要求登录 GitHub，别人装不了。
   - 动作：公开前先扫了一遍受控文件（无 `.env`/密钥/`ghp_`/`npm_`/`AKIA`/私钥字面量）；然后 `gh repo edit --visibility public`；`gh release create v0.13.6` 附 `agent-guard-cli-0.13.6.tgz`（GitHub 侧收到后自算 sha256 与本地一致）。
