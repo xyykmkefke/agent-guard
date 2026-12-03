@@ -15,9 +15,11 @@
 npm run setup --dry-run   # 先看它打算改什么，不落盘
 npm run setup             # 真装
 
-# B. 装成包（没发布 npm 之前的两种来源）
-npm i -g agent-guard-cli   # npm 上 agent-guard 这个名字属于另一个项目（LLM 成本保护），所以本包名是 agent-guard-cli
-# 或者不走 npm：npm i -g github:xyykmkefke/agent-guard
+# B. 装成包（仓库已公开，不需要 npm 账号）
+npm i -g github:xyykmkefke/agent-guard        # 直接从 GitHub 装，走 master
+# 或钉到具体版本（发布页附件）：
+# npm i -g https://github.com/xyykmkefke/agent-guard/releases/download/v0.13.6/agent-guard-cli-0.13.6.tgz
+# npm 公共包还没发（包名 agent-guard-cli；没 npm 账号也能用上面两种，账号就绪后再加一条 npm i -g agent-guard-cli）
 agent-guard setup --dry-run
 agent-guard setup
 ```
