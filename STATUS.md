@@ -6,6 +6,11 @@
 
 ## 阶段
 
+- **v0.13.6 旧策略一条命令补齐保护（2026-12-03）**
+  - 问题：从 v0.12 装上来的机器，`~/.guard/guard.policy` 还是旧版——`guard-self-protect` 只护策略文件本身，没护三处钩子配置；也没有 `preset-env-secrets`。于是 `doctor` 退 1、`selftest` 7/8（红行就是「改自己的钩子配置 期望 deny 实际 ask」）。以前只有两条出路：去编辑器点一次保存，或者 `--force` 整份覆盖（会丢掉用户自己改的规则）。
+  - 做法：`agent-guard setup --upgrade-policy`。读现有策略 → 解析 → 缺哪条补哪条（`guard-self-protect-hook` / `preset-env-secrets`，只追加文本块，原有规则一条不动）→ 追加后再解析一遍确认没写坏 → 写前备份 `guard.policy.bak-<时间戳>`。两条都齐就提示「升级项都齐了（没动它）」，重复跑不改文件；支持 `--dry-run` 先看会补哪几条。
+  - 体检建议同步：`hook-protect` 那条 warn 的 fix 文案现在先给这条命令。
+  - 实证：真机策略副本（缺两条）→ dry-run 报「会补 2 条」→ 真跑追加 2 条 + 备份 → `doctor` 0 退出全过 → `selftest` 8/8（含 hook-protect 那条 deny 生效）。测试新增「--upgrade-policy：只追加、写前备份、幂等」一条；Windows 139 / Linux 140 通过。
 - **v0.13.5 自测进编辑器：页面上点一下就能看出「哪条没拦」（2026-12-03）**
   - `guard selftest` 只有命令行，普通用户不会为了自查去记子命令。给体检那一格加第二个按钮「跑一次真钩子自测」：前端调 `Bridge.selftest()` → 本地服务 `POST /api/selftest`（同一条 token 鉴权、只读）→ 服务端跑 `runSelftest` 并把结构化报告回给页面。
   - 页面把 8 个场景逐行渲染：标题、期望、实际、退出码、理由原文（截 160 字），失败行标红；末尾单列审计链是否完整。文件直开（没有 Bridge）时按钮明确提示「需要本地服务」，不静默失败。

@@ -187,3 +187,28 @@ test('钩子里的 node 优先取 PATH 上的稳定安装，避开沙箱/临时�
 });
 
 
+
+test('--upgrade-policy：老策略上只追加缺的保护，写前备份、可重复跑', () => {
+  const paths = tmpPaths();
+  const template = fs.readFileSync(path.join(root, 'examples', 'guard.policy'), 'utf8');
+  // 还原成 v0.13 之前的策略：guard-self-protect 只护策略文件本身，没有钩子配置。
+  const old = template.replace('"~/.claude/settings.json", "~/.claude/settings.local.json", "~/.codex/config.toml"', '');
+  fs.writeFileSync(paths.policy, old, 'utf8');
+
+  const dry = run(['--dry-run', '--upgrade-policy', '--policy', paths.policy, '--settings', paths.settings, '--log', paths.log]);
+  assert.equal(dry.status, 0, dry.stdout + dry.stderr);
+  assert.match(dry.stdout, /会补 1 条保护：guard-self-protect-hook/);
+  assert.equal(fs.readFileSync(paths.policy, 'utf8'), old, 'dry-run 不写策略');
+
+  const real = run(['--upgrade-policy', '--policy', paths.policy, '--settings', paths.settings, '--log', paths.log, '--no-doctor']);
+  assert.equal(real.status, 0, real.stdout + real.stderr);
+  assert.match(real.stdout, /策略已升级（只追加，原有规则没动）：guard-self-protect-hook/);
+  const upgraded = fs.readFileSync(paths.policy, 'utf8');
+  assert.match(upgraded, /id = "guard-self-protect-hook"/);
+  assert.match(upgraded, /~\/\.claude\/settings\.json/);
+  assert.ok(fs.readdirSync(paths.dir).some((name) => name.startsWith('guard.policy.bak-')), '改用户策略前必须备份');
+
+  const again = run(['--upgrade-policy', '--policy', paths.policy, '--settings', paths.settings, '--log', paths.log, '--no-doctor']);
+  assert.match(again.stdout, /升级项都齐了（没动它）/, '重复跑必须幂等');
+  assert.equal(fs.readFileSync(paths.policy, 'utf8'), upgraded, '幂等时不该再改文件');
+});

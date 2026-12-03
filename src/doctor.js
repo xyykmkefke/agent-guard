@@ -70,7 +70,7 @@ function probes({ policyPath, cwd, home }) {
       // 老策略没有这条保护（v0.12 及以前只护策略文件本身），算「要升级」而不是「现在漏着」：
       // 报 warn、退出码 1，不会把已经装好的机器直接判红。
       optional: true,
-      fix: '策略是旧版：在编辑器里点「保存到 guard.policy」，或把 ~/.claude/settings.json 加进 guard-self-protect 的 paths；不改的话，agent 改钩子配置时会弹一次 ask，而不是直接拒绝',
+      fix: '策略是旧版：命令行跑 agent-guard setup --upgrade-policy（只追加、写前备份），或在编辑器里点「保存到 guard.policy」，或把 ~/.claude/settings.json 加进 guard-self-protect 的 paths；不改的话，agent 改钩子配置时会弹一次 ask，而不是直接拒绝',
     },
     {
       id: 'rm-outside',

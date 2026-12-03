@@ -24,7 +24,9 @@ agent-guard setup
 
 装完包名与命令名的关系只有一个：包叫 `agent-guard-cli`，装进来的两个命令还是 `agent-guard` 和 `guard`。
 
-它只做三件事：检查 Node 版本（<20 直接退出，不改任何文件）；把默认策略写到 `~/.guard/guard.policy`（**已存在就不动**，`--force` 才覆盖）；把一条 `PreToolUse` 钩子合并进 `~/.claude/settings.json`——写前备份成 `settings.json.bak-<时间戳>`，重复跑结果不变，你自己已有的钩子一个不动。
+它只做三件事：检查 Node 版本（<20 直接退出，不改任何文件）；把默认策略写到 `~/.guard/guard.policy`（**已存在就不动**，`--force` 才覆盖；只想给旧策略补上新保护用 `--upgrade-policy`，见下）；把一条 `PreToolUse` 钩子合并进 `~/.claude/settings.json`——写前备份成 `settings.json.bak-<时间戳>`，重复跑结果不变，你自己已有的钩子一个不动。
+
+策略是旧版（比如从 v0.12 装上来的）时，不要用 `--force` 覆盖——那会丢掉你改过的规则。用 `agent-guard setup --upgrade-policy`：它读现有策略，只**追加**缺的保护（`guard-self-protect-hook`：把 `~/.claude/settings.json`、`~/.claude/settings.local.json`、`~/.codex/config.toml` 加进 deny；`preset-env-secrets`：凭据变量 ask），原有规则一条不动，写前备份成 `guard.policy.bak-<时间戳>`，重复跑是幂等的（齐了就提示"都齐了"）。加 `--dry-run` 先看会补哪几条。升级完 `doctor` 直接 0 退出、`selftest` 8/8。
 
 装完它会立刻体检一次（只读），最后一行就是结论：`体检：✓ 全过（… 项…）`，或者指出哪条防护没生效。不想看就加 `--no-doctor`。
 

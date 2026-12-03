@@ -16,6 +16,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runDoctor } from '../src/doctor.js';
 import { isDirectRun } from '../src/util/is-main.js';
+import { parsePolicy } from '../src/policy/parse.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI_PATH = path.join(ROOT, 'src', 'cli.js');
@@ -263,6 +264,43 @@ function doUninstall(argv, paths) {
   return 0;
 }
 
+// 老策略升级：只往现有策略里「加」，不动用户已经写下的任何一条。
+// 判据来自「现在这份策略缺什么」——缺钩子保护、缺凭据变量规则，补上就够，
+// 不需要整份覆盖（--force 会覆盖，那才是危险的）。
+const UPGRADE_HOOK_RULE = `[[rule]]
+id = "guard-self-protect-hook"
+effect = "write"
+verdict = "deny"
+paths = ["~/.claude/settings.json", "~/.claude/settings.local.json", "~/.codex/config.toml"]
+why = "钩子配置就是这条护栏的开关；agent 改它等于把护栏摘掉（v0.13 起补上）"`;
+
+const UPGRADE_ENV_RULE = `[[rule]]
+id = "preset-env-secrets"
+effect = "env"
+verdict = "ask"
+env = ["AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "NPM_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "DATABASE_URL"]
+why = "凭据变量被显式读走就等于泄露；先让人看一眼"`;
+
+function policyRuleIds(text) {
+  const parsed = parsePolicy(text);
+  if (!parsed.ok) return { ok: false, error: parsed.errors?.join('；') ?? '策略解析失败' };
+  return { ok: true, ids: new Set((parsed.policy.rules ?? []).map((rule) => rule.id)) };
+}
+
+// 缺哪条补哪条；两条都齐就什么都不做（可重复跑）。
+function upgradePolicyText(text) {
+  const ids = policyRuleIds(text);
+  if (!ids.ok) return { ok: false, error: ids.error };
+  const additions = [];
+  if (!ids.ids.has('guard-self-protect-hook')) additions.push(UPGRADE_HOOK_RULE);
+  if (!ids.ids.has('preset-env-secrets')) additions.push(UPGRADE_ENV_RULE);
+  if (additions.length === 0) return { ok: true, changed: false, added: [] };
+  const merged = `${text.replace(/\s*$/, '')}\n\n# ---- v0.13 升级补上的保护（原有规则一条没动）----\n\n${additions.join('\n\n')}\n`;
+  const check = policyRuleIds(merged);
+  if (!check.ok) return { ok: false, error: `追加后解析失败：${check.error}` };
+  return { ok: true, changed: true, text: merged, added: additions.map((block) => block.match(/id = "([^"]+)"/)[1]) };
+}
+
 function doInstall(argv, paths) {
   const dryRun = hasFlag(argv, 'dry-run');
   const force = hasFlag(argv, 'force');
@@ -290,8 +328,25 @@ function doInstall(argv, paths) {
       else fs.writeFileSync(paths.policy, 'version = 1\n\n[defaults]\nverdict = "ask"\n', 'utf8');
       policyNote = '已写入默认策略（工作区可读可改、凭据禁止、仓库外写入需审批）';
     }
+  } else if (hasFlag(argv, 'upgrade-policy')) {
+    const text = fs.readFileSync(paths.policy, 'utf8');
+    const upgraded = upgradePolicyText(text);
+    if (!upgraded.ok) {
+      console.error(`策略升级失败：${upgraded.error}（文件没动）`);
+      return 2;
+    }
+    if (!upgraded.changed) {
+      policyNote = '策略已存在，升级项都齐了（没动它）';
+    } else if (dryRun) {
+      policyNote = `[dry-run] 会补 ${upgraded.added.length} 条保护：${upgraded.added.join('、')}`;
+    } else {
+      const bak = backup(paths.policy);
+      fs.writeFileSync(paths.policy, upgraded.text, 'utf8');
+      policyNote = `策略已升级（只追加，原有规则没动）：${upgraded.added.join('、')}`;
+      console.log(`  原策略已备份：${bak}`);
+    }
   } else {
-    policyNote = '策略已存在，没动它（要覆盖加 --force）';
+    policyNote = '策略已存在，没动它（要覆盖加 --force；只在旧版策略上补保护用 --upgrade-policy）';
   }
   console.log(`· ${policyNote}`);
 
@@ -357,7 +412,8 @@ function main(argv) {
   --settings <文件>   settings.json 位置（默认 ~/.claude/settings.json）
   --policy <文件>     策略位置（默认 ~/.guard/guard.policy）
   --log <文件>        审计日志位置（默认 ~/.guard/audit.jsonl）
-  --force             策略已存在时也覆盖
+  --force             策略已存在时也覆盖（会丢掉你改过的内容；只想补新保护用下面那条）
+  --upgrade-policy    老策略上「只追加」缺的保护（钩子配置 deny + 凭据变量 ask），写前备份
   --no-doctor         装完不做体检（默认会跑一次，只看不写）
 `);
     return 0;
