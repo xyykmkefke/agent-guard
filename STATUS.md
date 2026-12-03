@@ -6,6 +6,11 @@
 
 ## 阶段
 
+- **仓库转公开 + 首个 GitHub Release（2026-12-03）**
+  - 动机：没有 npm 账号，`npm publish` 这条路走不通；私有仓库的 Release 链接又要求登录 GitHub，别人装不了。
+  - 动作：公开前先扫了一遍受控文件（无 `.env`/密钥/`ghp_`/`npm_`/`AKIA`/私钥字面量）；然后 `gh repo edit --visibility public`；`gh release create v0.13.6` 附 `agent-guard-cli-0.13.6.tgz`（GitHub 侧收到后自算 sha256 与本地一致）。
+  - 匿名验证（云主机，无任何 GitHub 凭据）：release 直链 200、169,849 B、sha256 一致；`npm install -g <直链>` 与 `npm i -g github:xyykmkefke/agent-guard` 都装出 0.13.6 并能跑 `guard doctor`。本机 Windows 侧 `npm i -g github:…` 同样验证通过（直链 curl 因本地到 objects.githubusercontent.com 的 443 不稳偶发失败，属网络问题，非权限）。
+  - README 安装段改成「不需要 npm 账号」的两条路，并去掉会 404 的 `npm i -g agent-guard-cli` 作为唯一入口（npm 公共包仍待账号）。
 - **v0.13.6 旧策略一条命令补齐保护（2026-12-03）**
   - 问题：从 v0.12 装上来的机器，`~/.guard/guard.policy` 还是旧版——`guard-self-protect` 只护策略文件本身，没护三处钩子配置；也没有 `preset-env-secrets`。于是 `doctor` 退 1、`selftest` 7/8（红行就是「改自己的钩子配置 期望 deny 实际 ask」）。以前只有两条出路：去编辑器点一次保存，或者 `--force` 整份覆盖（会丢掉用户自己改的规则）。
   - 做法：`agent-guard setup --upgrade-policy`。读现有策略 → 解析 → 缺哪条补哪条（`guard-self-protect-hook` / `preset-env-secrets`，只追加文本块，原有规则一条不动）→ 追加后再解析一遍确认没写坏 → 写前备份 `guard.policy.bak-<时间戳>`。两条都齐就提示「升级项都齐了（没动它）」，重复跑不改文件；支持 `--dry-run` 先看会补哪几条。
