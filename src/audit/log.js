@@ -93,7 +93,7 @@ export function withFileLock(file, fn, options = {}) {
         const stat = fs.statSync(lock);
         if (Date.now() - stat.mtimeMs > 10000) { fs.unlinkSync(lock); continue; }
       } catch { /* 锁刚被释放，重试即可 */ }
-      if (Date.now() > deadline) throw new Error(`等待审计日志锁超时：${lock}`);
+      if (Date.now() > deadline) throw new Error(`等待${options.label ?? '审计日志'}锁超时：${lock}`);
       sleepSync(20);
     }
   }
