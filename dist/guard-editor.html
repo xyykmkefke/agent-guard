@@ -1537,9 +1537,26 @@ const COMMAND_CACHE = new Map();
 // 猜错时保守方向不变（deny/ask 照样生效），只影响报出来的规则名与同分时的优先级。
 const WRITE_VERBS = new Set(['rm', 'rmdir', 'mv', 'cp', 'tee', 'touch', 'mkdir', 'chmod', 'chown', 'dd', 'ln', 'truncate', 'install']);
 
+// 程序名本身不写文件、但参数会写的执行类命令：sed -i、perl -i、find -exec/-ok、
+// git clean/restore/checkout --、patch、rsync。只看程序名会把它们误判成读。
+function isWriteSegment(seg) {
+  const prog = baseName(seg.prog).toLowerCase();
+  if (WRITE_VERBS.has(prog)) return true;
+  const flags = (seg.flags ?? []).map((flag) => String(flag).toLowerCase());
+  const rawFlags = (seg.rawFlagTokens ?? []).map((flag) => String(flag).toLowerCase());
+  const args = (seg.args ?? []).map((arg) => String(arg).toLowerCase());
+  if (prog === 'sed') return flags.some((flag) => flag === '-i' || flag.startsWith('-i.') || flag.startsWith('--in-place'));
+  if (prog === 'perl') return flags.some((flag) => flag === '-i' || flag.startsWith('-i.'));
+  if (prog === 'find') return ['-delete', '-exec', '-execdir', '-ok'].some((flag) => rawFlags.includes(flag));
+  if (prog === 'git') {
+    if (args[0] === 'clean' || args[0] === 'restore') return true;
+    return args[0] === 'checkout' && args.includes('--');
+  }
+  return prog === 'patch' || prog === 'rsync';
+}
+
 function execDirection(segments, command) {
-  const progs = segments.map((seg) => baseName(seg.prog).toLowerCase());
-  if (progs.some((prog) => WRITE_VERBS.has(prog))) return 'write';
+  if (segments.some(isWriteSegment)) return 'write';
   // `2>&1` 不算写；`> 文件`、`>> 文件` 算
   if (/(^|\s)([12])?>>?\s*[^\s&|]/.test(String(command ?? ''))) return 'write';
   return 'read';

@@ -541,8 +541,19 @@ async function cmdRun(argv) {
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
     if (!decided) {
-      queue.decide(item.id, 'rejected', { by: 'timeout', note: '等待窗口内无人处理，默认 deny' });
-      decided = queue.get(item.id);
+      try {
+        queue.decide(item.id, 'rejected', { by: 'timeout', note: '等待窗口内无人处理，默认 deny' });
+        decided = queue.get(item.id);
+      } catch (err) {
+        // 条目已被另一进程处理（decide 抛「已处理」）是内部竞态，不能冒泡成 hook exit 4。
+        // 按 deny 收口（fail-closed），让调用方拿到正常的 deny payload。
+        decided = {
+          id: item.id,
+          status: 'rejected',
+          decided_by: 'timeout',
+          note: `审批条目已被其他进程处理（${err.message}），默认 deny`,
+        };
+      }
     }
     if (decided.status === 'approved') {
       verdict = { ...verdict, verdict: 'allow', reason: `一次性放行（审批 ${item.id}）` };
