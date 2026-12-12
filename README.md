@@ -72,7 +72,7 @@ npm run uninstall      # 只摘掉 guard 自己的那条钩子，策略与审计
 npm run setup -- --force   # 想重置默认策略
 ```
 
-一句话边界：**Codex 只有回合结束通知，guard 在 Codex 下只能记录、不能拦**（证据见 `docs/G0-钩子能力.md`）；Claude Code 的三态拦截已在真机 CLI 上跑过四场景（`docs/真机实测-ClaudeCode.md`），但用的是 mock 模型层——真实模型会不会换个写法绕开归一，仍属 `STATUS.md` 已知项。跨平台：Linux 上跑过 133 项测试 + 空 `HOME` 安装 + 钩子层六种裁决 + 编辑器读写，`npm i -g` 的软链入口也验过（`docs/真机实测-Linux.md`）；macOS 还没跑。
+一句话边界：**Codex 只有回合结束通知，guard 在 Codex 下只能记录、不能拦**（证据见 `docs/G0-钩子能力.md`）；Claude Code 的三态拦截已在真机 CLI 上跑过四场景（`docs/真机实测-ClaudeCode.md`），但用的是 mock 模型层——真实模型会不会换个写法绕开归一，仍属 `STATUS.md` 已知项。跨平台：Linux 上跑过 133 项测试（当时的数字，当前测试数见 §2 与 `STATUS.md`）+ 空 `HOME` 安装 + 钩子层六种裁决 + 编辑器读写，`npm i -g` 的软链入口也验过（`docs/真机实测-Linux.md`）；macOS 还没跑。
 
 ## 1. 用途
 
@@ -84,6 +84,8 @@ npm run setup -- --force   # 想重置默认策略
 - 全程写 JSONL 审计链，任何一条被改都能被发现（`verify`）。
 
 ## 2. 状态
+
+> 当前权威测试数：**159 项（Windows：158 通过 / 1 跳过 / 0 失败）**。本节及下文历史版本段里的 125 / 133 / 137 等数字只是版本叙事，不代表现状，以 `STATUS.md` 顶部与 `npm test` 实际输出为准。
 
 **进行中 · v0.13.5 自测进了编辑器：页面上就能点出「哪条没拦」**（2026-12-03）：体检那一格里除了「跑一次体检」（问内核），多了「跑一次真钩子自测」——由 `agent-guard editor` 起的本地服务执行 `POST /api/selftest`（要 token、只读），页面把 8 个场景逐行列出期望/实际/退出码与理由，并显示这次写进去的审计链是否完整。文件直开（无服务）时按钮会提示先起服务，不静默失败。截图核对：两处入口、8 行结果、红行精确指到「改自己的钩子配置 期望 deny 实际 ask」，控制台零报错。
 
@@ -108,7 +110,7 @@ npm run setup -- --force   # 想重置默认策略
 ## 4. 运行方式
 
 ```bash
-npm test                 # 125 项：内核 / 解析器 / 审计链（含锚点与并发）/ 审批队列 / 适配器 / 编辑器 / 本地服务 / 预设 / 打包 / CLI 端到端
+npm test                 # 159 项（Windows：158 通过 / 1 跳过）：内核 / 解析器 / 审计链（含锚点与并发）/ 审批队列 / 适配器 / 编辑器 / 本地服务 / 预设 / 打包 / CLI 端到端
 npm run test:real        # 真机：真实 Claude Code CLI + 本地 mock 模型，跑 allow/deny/wrap-deny/ask/read-deny 五场景（无 CLI 时自动跳过）
 npm run test:hook        # 钩子层：直接按 PreToolUse 协议喂 6 条载荷，核对退出码/命中规则/审计（覆盖 env 展开与读/写方向）
 npm run test:evasion     # 对抗语料：31 条「人会怎么绕」的写法（套壳/换程序/解释器/base64/变量拼接/凭据/外网），逐条看是否被拦或挂起
