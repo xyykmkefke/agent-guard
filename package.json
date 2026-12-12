@@ -17,7 +17,8 @@
     "docs",
     "tools",
     "README.md",
-    "STATUS.md"
+    "STATUS.md",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=20"

@@ -88,7 +88,7 @@ export function withFileLock(file, fn, options = {}) {
       fs.closeSync(fd);
       break;
     } catch (err) {
-      if (err.code !== 'EEXIST') throw err;
+      if (!['EEXIST', 'EPERM', 'EBUSY', 'EACCES'].includes(err.code)) throw err;
       try {
         const stat = fs.statSync(lock);
         if (Date.now() - stat.mtimeMs > 10000) { fs.unlinkSync(lock); continue; }
