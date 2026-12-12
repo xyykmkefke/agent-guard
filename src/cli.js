@@ -11,7 +11,7 @@ import { parsePolicy } from './policy/parse.js';
 import { decide } from './kernel/decide.js';
 import { eventFromToolCall } from './kernel/event.js';
 import { normalizeCommand } from './kernel/argv.js';
-import { AuditLog, defaultLogPath, defaultAnchorPath, anchorHead, readAnchors, verifyAgainstAnchor, verifyChain } from './audit/log.js';
+import { AuditLog, defaultLogPath, defaultAnchorPath, anchorHead, readAnchors, verifyAgainstAnchor, verifyChain, exportAnchorPackage } from './audit/log.js';
 import { ReviewQueue, defaultQueuePath, summarize } from './review/queue.js';
 import { runDoctor, formatDoctor } from './doctor.js';
 import { runSelftest, formatSelftest } from './selftest.js';
@@ -41,9 +41,11 @@ const HELP = `guard —— Agent 执行前的边界层（v${VERSION}）
   guard run [--policy] [--log] [--harness claude-code|codex] [--wait <秒>]
                                                         裁决一条调用：allow / ask / deny
   guard review list|show <id>|approve <id>|reject <id>|expire
-  guard verify [--log] [--anchor] [--anchor-file <文件>]  复算审计链，可选与锚点比对
+  guard verify [--log] [--anchor [<外部锚点文件>]] [--anchor-file <文件>]
+                                                        复算审计链，可选与锚点比对（--anchor <文件> 用指定外部锚点）
   guard anchor [--log] [--anchor-file <文件>] [--to <外部文件>] [--note <说明>]
                                                         把链头哈希锚定到日志之外
+  guard anchor --export <文件> [--force]                 导出可移植锚点包（JSON，含 ts/count/head/logPath/prevAnchorHash）
   guard doctor [--policy] [--settings] [--log] [--json]
                                                         体检：策略能不能解析、钩子挂没挂、
                                                         关键防护是否真生效、审计链完不完整
@@ -642,7 +644,8 @@ function cmdVerify(argv) {
   console.log(`链校验通过：${result.count} 条，头哈希 ${result.head.slice(0, 16)}…`);
 
   if (hasFlag(argv, 'anchor')) {
-    const anchorFile = argOf(argv, 'anchor-file', defaultAnchorPath());
+    const anchorArg = argOf(argv, 'anchor', null);
+    const anchorFile = typeof anchorArg === 'string' ? anchorArg : argOf(argv, 'anchor-file', defaultAnchorPath());
     const anchored = verifyAgainstAnchor(records, readAnchors(anchorFile));
     if (!anchored.ok) {
       console.error(`锚点校验失败：${anchored.reason}`);
@@ -658,8 +661,27 @@ function cmdAnchor(argv) {
   if (!fs.existsSync(logPath)) { console.error(`日志不存在：${logPath}`); return 4; }
   const note = argOf(argv, 'note', undefined);
   const to = argOf(argv, 'to', null);
+  const exportFile = argOf(argv, 'export', null);
   const anchorFile = argOf(argv, 'anchor-file', defaultAnchorPath());
   if (argOf(argv, 'anchor-file', null) === true) { console.error('--anchor-file 需要一个文件路径'); return 4; }
+  if (exportFile === true) { console.error('--export 需要一个文件路径'); return 4; }
+  if (typeof exportFile === 'string') {
+    // --export：只导出可移植锚点包，不改动本地锚点文件（默认 anchor 行为保持不变）。
+    try {
+      const pkg = exportAnchorPackage({
+        logFile: logPath, exportFile, anchorFile,
+        force: hasFlag(argv, 'force'),
+        note: typeof note === 'string' ? note : undefined,
+      });
+      console.log(`已导出锚点包：${pkg.count} 条，头哈希 ${pkg.head.slice(0, 16)}… → ${exportFile}`);
+      console.log(`字段：ts/count/head/logPath/prevAnchorHash（prevAnchorHash=${pkg.prevAnchorHash.slice(0, 16)}…）`);
+      console.log('把这个导出包提交到另一个仓库（或另存 U 盘）：只有跨机器/跨位置的副本，才能防住日志与本地锚点被一起重写。');
+      return 0;
+    } catch (err) {
+      console.error(err.message);
+      return err.code === 'EEXPORTEXISTS' ? 4 : 2;
+    }
+  }
   let anchor;
   try {
     anchor = anchorHead({ logFile: logPath, anchorFile, note: typeof note === 'string' ? note : undefined });

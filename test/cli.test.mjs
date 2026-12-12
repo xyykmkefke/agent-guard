@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parsePolicy } from '../src/policy/parse.js';
+import { hashRecord } from '../src/audit/log.js';
 
 const CLI = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 const POLICY = fileURLToPath(new URL('../examples/guard.policy', import.meta.url));
@@ -202,4 +203,79 @@ test('version / --version 打印 package.json 里的版本，且与标题一致'
   }
   const help = cli(['help']);
   assert.ok(help.stdout.includes(`v${pkg.version}`), '帮助标题的版本号要和 package.json 一致');
+});
+test('anchor --export 导出可移植锚点包；verify --anchor <外部文件> 用它校验', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-export-cli-'));
+  const log = path.join(dir, 'audit.jsonl');
+  const anchorFile = path.join(dir, 'anchors.jsonl');
+  const exportFile = path.join(dir, 'external', 'anchor-export.json');
+
+  for (let i = 0; i < 3; i += 1) {
+    cli(['observe', '--log', log], JSON.stringify({ tool: 'Bash', input: { command: `echo ${i}` }, cwd: dir }));
+  }
+  const exported = cli(['anchor', '--log', log, '--export', exportFile, '--anchor-file', anchorFile, '--note', '基线']);
+  assert.equal(exported.status, 0, exported.stderr);
+  assert.match(exported.stdout, /已导出锚点包：3 条/);
+  assert.ok(fs.existsSync(exportFile), '导出包应落盘');
+
+  const pkg = JSON.parse(fs.readFileSync(exportFile, 'utf8'));
+  for (const field of ['ts', 'count', 'head', 'logPath', 'prevAnchorHash']) {
+    assert.ok(field in pkg, `导出包缺少字段 ${field}`);
+  }
+  assert.equal(pkg.count, 3);
+
+  // 已存在拒绝覆盖；--force 可覆盖
+  const again = cli(['anchor', '--log', log, '--export', exportFile, '--anchor-file', anchorFile]);
+  assert.equal(again.status, 4, again.stdout + again.stderr);
+  assert.match(again.stderr, /已存在|--force/);
+  const forced = cli(['anchor', '--log', log, '--export', exportFile, '--anchor-file', anchorFile, '--force']);
+  assert.equal(forced.status, 0, forced.stderr);
+
+  // 正确外部锚点 → 通过
+  const ok = cli(['verify', '--log', log, '--anchor', exportFile]);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /锚点校验通过/);
+
+  // 不传 --anchor：只做链校验，行为与原来一致
+  const plain = cli(['verify', '--log', log]);
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.match(plain.stdout, /链校验通过/);
+  assert.ok(!/锚点校验/.test(plain.stdout), '不传 --anchor 不应读锚点');
+});
+
+test('verify --anchor <外部文件>：导出包被篡改或日志整体重写都会失败', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-export-tamper-'));
+  const log = path.join(dir, 'audit.jsonl');
+  const anchorFile = path.join(dir, 'anchors.jsonl');
+  const exportFile = path.join(dir, 'anchor-export.json');
+
+  for (let i = 0; i < 4; i += 1) {
+    cli(['observe', '--log', log], JSON.stringify({ tool: 'Bash', input: { command: `echo ${i}` }, cwd: dir }));
+  }
+  cli(['anchor', '--log', log, '--export', exportFile, '--anchor-file', anchorFile]);
+
+  // 1) 篡改导出包的 head
+  const tampered = JSON.parse(fs.readFileSync(exportFile, 'utf8'));
+  tampered.head = 'f'.repeat(64);
+  fs.writeFileSync(exportFile, `${JSON.stringify(tampered, null, 2)}\n`, 'utf8');
+  const badAnchor = cli(['verify', '--log', log, '--anchor', exportFile]);
+  assert.equal(badAnchor.status, 2, badAnchor.stdout + badAnchor.stderr);
+  assert.match(badAnchor.stderr, /锚点|重写|不符/);
+
+  // 2) 还原正确导出包，再整体重写日志（自洽）→ 仍应失败
+  fs.rmSync(exportFile);
+  cli(['anchor', '--log', log, '--export', exportFile, '--anchor-file', anchorFile]);
+  const records = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  records[0].verdict.verdict = 'deny';
+  records[0].verdict.ruleId = 'danger-exec';
+  let prev = '0'.repeat(64);
+  for (const record of records) {
+    record.prev_hash = prev;
+    record.hash = hashRecord(record);
+    prev = record.hash;
+  }
+  fs.writeFileSync(log, records.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+  const rewritten = cli(['verify', '--log', log, '--anchor', exportFile]);
+  assert.equal(rewritten.status, 2, rewritten.stdout + rewritten.stderr);
+  assert.match(rewritten.stderr, /锚点|重写|不符/);
 });

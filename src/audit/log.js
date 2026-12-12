@@ -123,10 +123,56 @@ export function anchorHead({ logFile, anchorFile = defaultAnchorPath(), note } =
 
 export function readAnchors(anchorFile = defaultAnchorPath()) {
   if (!fs.existsSync(anchorFile)) return [];
-  return fs.readFileSync(anchorFile, 'utf8').split('\n')
+  const text = fs.readFileSync(anchorFile, 'utf8').trim();
+  if (!text) return [];
+  // 支持两种格式：逐行 JSONL（anchors.jsonl）与单个 JSON 对象（--export 导出包）。
+  if (text.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return [parsed];
+    } catch { /* 多行 JSONL 会解析失败，落到按行解析 */ }
+  }
+  return text.split('\n')
     .map((line) => line.trim()).filter(Boolean)
     .map((line) => { try { return JSON.parse(line); } catch { return null; } })
     .filter(Boolean);
+}
+
+// 导出可移植锚点包：单文件 JSON，含 ts/count/head/logPath/prevAnchorHash + 自校验签名。
+// 只读本地锚点/日志，不改动任何既有文件；dest 已存在时需 force 才覆盖。
+export function exportAnchorPackage({ logFile, exportFile, anchorFile = defaultAnchorPath(), force = false, note } = {}) {
+  if (!exportFile) throw new Error('exportAnchorPackage 需要 exportFile');
+  if (fs.existsSync(exportFile) && !force) {
+    const err = new Error(`导出文件已存在，拒绝覆盖（加 --force 覆盖）：${exportFile}`);
+    err.code = 'EEXPORTEXISTS';
+    throw err;
+  }
+  const records = new AuditLog(logFile).readAll();
+  const chain = verifyChain(records);
+  if (!chain.ok) throw new Error(`当前日志链已损坏，拒绝导出锚点：${chain.reason}`);
+  const head = records.length ? records[records.length - 1].hash : GENESIS;
+  // prevAnchorHash：覆盖同一导出文件时链接到旧包；否则链接本地最近锚点；都没有则为创世哈希。
+  let prevAnchorHash = GENESIS;
+  if (fs.existsSync(exportFile)) {
+    const prior = readAnchors(exportFile);
+    prevAnchorHash = prior.length ? prior[prior.length - 1].head : GENESIS;
+  } else {
+    const localAnchors = readAnchors(anchorFile);
+    prevAnchorHash = localAnchors.length ? localAnchors[localAnchors.length - 1].head : GENESIS;
+  }
+  const pkg = {
+    format: 'agent-guard-anchor-export/v1',
+    ts: new Date().toISOString(),
+    count: records.length,
+    head,
+    logPath: path.resolve(logFile),
+    prevAnchorHash,
+  };
+  if (note) pkg.note = note;
+  pkg.signature = crypto.createHash('sha256').update(stableStringify(pkg), 'utf8').digest('hex');
+  fs.mkdirSync(path.dirname(path.resolve(exportFile)), { recursive: true });
+  fs.writeFileSync(exportFile, `${JSON.stringify(pkg, null, 2)}\n`, 'utf8');
+  return pkg;
 }
 
 // 校验「当前日志」与「最后一次锚点」是否对得上：截断、整体重写都会露馅。

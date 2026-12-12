@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { AuditLog, anchorHead, readAnchors, verifyAgainstAnchor, hashRecord, verifyChain } from '../src/audit/log.js';
+import { AuditLog, anchorHead, readAnchors, verifyAgainstAnchor, hashRecord, verifyChain, exportAnchorPackage } from '../src/audit/log.js';
 import { eventFromToolCall } from '../src/kernel/event.js';
 
 const LOG_URL = pathToFileURL(fileURLToPath(new URL('../src/audit/log.js', import.meta.url))).href;
@@ -126,4 +126,96 @@ test('并发追加：8 个进程各写 5 条，40 条序号连续、链完整', 
   assert.deepEqual(seqs, Array.from({ length: 40 }, (_, i) => i + 1), '序号必须连续无重复');
   const chain = log.verify();
   assert.equal(chain.ok, true, chain.reason);
+});
+test('导出包：字段齐全（ts/count/head/logPath/prevAnchorHash），首个锚点 prevAnchorHash 为创世哈希', () => {
+  const dir = tmpDir();
+  const logFile = path.join(dir, 'audit.jsonl');
+  const anchorFile = path.join(dir, 'anchors.jsonl');
+  const exportFile = path.join(dir, 'external', 'anchor-export.json');
+  seed(logFile, 3);
+  const pkg = exportAnchorPackage({ logFile, exportFile, anchorFile, note: '基线' });
+
+  assert.equal(pkg.count, 3);
+  assert.equal(pkg.head, new AuditLog(logFile).readAll()[2].hash);
+  assert.equal(pkg.logPath, path.resolve(logFile));
+  assert.equal(pkg.prevAnchorHash, '0'.repeat(64), '没有更早的锚点时指向创世哈希');
+  assert.equal(typeof pkg.ts, 'string');
+  assert.ok(pkg.signature, '应带自校验签名');
+  assert.ok(fs.existsSync(exportFile), '导出文件应落盘');
+  // 导出包是单个 JSON 对象，readAnchors 能识别并读回
+  const anchors = readAnchors(exportFile);
+  assert.equal(anchors.length, 1);
+  assert.equal(anchors[0].head, pkg.head);
+});
+
+test('导出包：已存在时拒绝覆盖，--force 覆盖并把 prevAnchorHash 链接到旧包 head', () => {
+  const dir = tmpDir();
+  const logFile = path.join(dir, 'audit.jsonl');
+  const anchorFile = path.join(dir, 'anchors.jsonl');
+  const exportFile = path.join(dir, 'anchor-export.json');
+  seed(logFile, 2);
+  const first = exportAnchorPackage({ logFile, exportFile, anchorFile });
+
+  assert.throws(() => exportAnchorPackage({ logFile, exportFile, anchorFile }), /已存在.*--force|--force/);
+
+  seed(logFile, 2); // 追加到 4 条
+  const second = exportAnchorPackage({ logFile, exportFile, anchorFile, force: true });
+  assert.equal(second.count, 4);
+  assert.equal(second.prevAnchorHash, first.head, '覆盖同一文件时应链接旧包 head');
+});
+
+test('外部锚点包：正常链 + 正确导出包 → 校验通过', () => {
+  const dir = tmpDir();
+  const logFile = path.join(dir, 'audit.jsonl');
+  const anchorFile = path.join(dir, 'anchors.jsonl');
+  const exportFile = path.join(dir, 'anchor-export.json');
+  seed(logFile, 4);
+  exportAnchorPackage({ logFile, exportFile, anchorFile });
+  const result = verifyAgainstAnchor(new AuditLog(logFile).readAll(), readAnchors(exportFile));
+  assert.equal(result.ok, true, result.reason);
+  assert.equal(result.extra, 0);
+});
+
+test('外部锚点包：被单方面篡改（改 head）→ 校验失败', () => {
+  const dir = tmpDir();
+  const logFile = path.join(dir, 'audit.jsonl');
+  const anchorFile = path.join(dir, 'anchors.jsonl');
+  const exportFile = path.join(dir, 'anchor-export.json');
+  seed(logFile, 3);
+  exportAnchorPackage({ logFile, exportFile, anchorFile });
+
+  const pkg = JSON.parse(fs.readFileSync(exportFile, 'utf8'));
+  pkg.head = 'f'.repeat(64);
+  fs.writeFileSync(exportFile, `${JSON.stringify(pkg, null, 2)}\n`, 'utf8');
+
+  const result = verifyAgainstAnchor(new AuditLog(logFile).readAll(), readAnchors(exportFile));
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /锚点|重写|不符/);
+});
+
+test('外部锚点包：日志整体重写（自洽）但导出包未变 → 校验失败', () => {
+  const dir = tmpDir();
+  const logFile = path.join(dir, 'audit.jsonl');
+  const anchorFile = path.join(dir, 'anchors.jsonl');
+  const exportFile = path.join(dir, 'anchor-export.json');
+  seed(logFile, 4);
+  exportAnchorPackage({ logFile, exportFile, anchorFile });
+
+  const records = new AuditLog(logFile).readAll();
+  assert.equal(records[0].verdict.verdict, 'allow', '前置条件：第一条本来就是 allow');
+  records[0].verdict.verdict = 'deny';
+  records[0].verdict.ruleId = 'danger-exec';
+  let prev = '0'.repeat(64);
+  for (const record of records) {
+    record.prev_hash = prev;
+    record.hash = hashRecord(record);
+    prev = record.hash;
+  }
+  fs.writeFileSync(logFile, records.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+
+  const rewritten = new AuditLog(logFile).readAll();
+  assert.equal(verifyChain(rewritten).ok, true, '整体重写后链本身自洽');
+  const result = verifyAgainstAnchor(rewritten, readAnchors(exportFile));
+  assert.equal(result.ok, false, '外部锚点未变，应识别出整体重写');
+  assert.match(result.reason, /锚点|重写|不符/);
 });
