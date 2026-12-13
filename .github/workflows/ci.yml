@@ -1,0 +1,36 @@
+name: ci
+
+# agent-guard 的测试同时覆盖 POSIX 与 Windows（文件锁 EPERM、路径、钩子命令），
+# 两个系统都要跑；Node 20 是 engines 下限，24 是下一个 LTS。
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [20, 22, 24]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # check:release 要读 git tag 校验 version / CHANGELOG / tag 三者一致，
+          # 默认 fetch-depth:1 拿不到历史 tag。
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - name: 发布门禁（package.json / CHANGELOG / git tag 三者版本一致）
+        run: npm run check:release
+      - name: 单测
+        run: npm test
