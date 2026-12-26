@@ -28,8 +28,10 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}
-          cache: npm
-      - run: npm ci
+
+      # 零依赖项目且未提交 package-lock.json：不能用 `npm ci`（要求 lockfile），也不用
+      # setup-node 的 `cache: npm`（同样要求 lockfile 否则报 “Dependencies lock file is not found”）。
+      - run: npm install --no-audit --no-fund
       - name: 发布门禁（package.json / CHANGELOG / git tag 三者版本一致）
         run: npm run check:release
       - name: 单测

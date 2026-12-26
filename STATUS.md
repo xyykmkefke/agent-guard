@@ -1,6 +1,6 @@
 - 状态:已归档（2026-12-18 封存）
 - 创建日期:2026-12-01
-- 最后更新:2026-12-18
+- 最后更新:2026-12-26（解档复核：修 CI 长红——`actions/setup-node@v5` 的 `cache: npm` 因本仓零依赖且未提交 `package-lock.json`，报 `Dependencies lock file is not found … package-lock.json,npm-shrinkwrap.json,yarn.lock`，6 个 matrix 全挂在 setup-node；已去掉 `cache: npm` 并把 `npm ci`→`npm install --no-audit --no-fund`。本地 `npm install`+`npm test` 除「npm pack」用例受本机 npm 环境损坏影响外均通过，CI 正常 npm 不受影响）
 - 一句话说明:Agent 执行前的边界层——统一策略文件 + 三态裁决 + 审批队列 + 可复算的调用审计链。
 - 当前测试数:159 项（`npm test`，Windows/Node 24：158 通过 / 1 跳过 / 0 失败；下方阶段记录里的历史数字仅作版本叙事）
 - 归档原因(仅已归档时填):foundation-opt 专项 7/7 收尾，v0.13.6（封存点 `d2dfcb7`）；外部锚点导出/校验、锁 flaky 修复、CI 已交付；真实模型会话 / 人工标注 / Codex hook 需外部条件，作为解封条件保留。
